@@ -1,9 +1,9 @@
 GEM
   remote: https://rubygems.org/
   specs:
-    addressable (2.9.0)
+    addressable (2.10.0)
       public_suffix (>= 2.0.2, < 8.0)
-    public_suffix (6.0.2)
+    public_suffix (7.1.0)
 
 PLATFORMS
   arm64-darwin-27
