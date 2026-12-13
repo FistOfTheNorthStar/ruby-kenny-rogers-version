@@ -1,0 +1,25 @@
+# Dependabot: weekly updates for the Cargo workspace and the GitHub Actions in CI.
+# The Gemfiles under tests/ and examples/ are fixtures that pin versions on purpose,
+# so the bundler ecosystem is left out.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Pinned to =0.13.4 and patched from vendor/grass_compiler (see its KENNY.md);
+      # a new release has to be vendored by hand.
+      - dependency-name: grass_compiler
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
