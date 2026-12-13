@@ -3,8 +3,9 @@
 # SassC in a Kenny binary: the sassc gem's Ruby API (SassC::Engine, SassC::Importer, the
 # SassC::Script values and custom functions) on a native Sass compiler — grass, in the runtime
 # (crates/kenny-runtime/src/assets.rs) — instead of libsass through FFI. The CSS is the same up
-# to formatting. Imports are resolved by the compiler on the load paths: a custom importer's
-# `imports` is not called. What sassc-rails' importer (SassC::Rails::Importer) adds to Sass's
+# to formatting. A custom importer's `imports(path, parent_path)` is asked for each Sass
+# `@import`, as with libsass: what it returns is imported, and nil or [] imports nothing (plain
+# CSS imports are not asked). What sassc-rails' importer (SassC::Rails::Importer) adds to Sass's
 # own imports works with it all the same: ERB files (`x.scss.erb`, `x.sass.erb`, `x.css.erb`),
 # `x.css.scss` / `x.css.sass`, and globs (`@import "dir/*"`, `@import "dir/**/*"`).
 
@@ -87,7 +88,7 @@ module SassC
 
       status, css, line_or_deps, file_or_map = ::Kenny::Sass.render(
         @template.to_s, filename&.to_s, sass? ? "sass" : "scss", output_style.to_s.sub("sass_style_", ""),
-        load_path_list, specs, callback, rails_importer, source_map_options
+        load_path_list, specs, callback, rails_importer, source_map_options, custom_importer
       )
       raise SyntaxError.new(css, filename: file_or_map || filename, line: line_or_deps) if status == "error"
 
@@ -164,8 +165,7 @@ module SassC
     # "**/*", skip)` -> a stylesheet that imports the Sass files of `dir`, sorted, without those
     # in `skip` (the file the glob is in).
     def rails_importer
-      importer = @options[:importer]
-      return nil unless importer.is_a?(Class) && defined?(::SassC::Rails::Importer) && importer <= ::SassC::Rails::Importer
+      return nil unless rails_importer?
 
       context = @options.dig(:sprockets, :context)
       depend_on = ->(path) { context.depend_on(path) if context.respond_to?(:depend_on) }
@@ -192,6 +192,26 @@ module SassC
             %(@import "#{f.delete_suffix('.erb').gsub(/["\\]/) { "\\#{_1}" }}";)
           end
         end.join("\n")
+      end
+    end
+
+    def rails_importer?
+      importer = @options[:importer]
+      importer.is_a?(Class) && defined?(::SassC::Rails::Importer) && importer <= ::SassC::Rails::Importer
+    end
+
+    # With any other importer (a custom SassC::Importer): what the native compiler asks for each
+    # Sass `@import`. `(path, parent_path)` -> `[[path, source or nil], ...]` from what `imports`
+    # returns (nil, an Import or an array of them), read as sassc's ImportHandler reads it.
+    def custom_importer
+      return nil if @options[:importer].nil? || rails_importer?
+
+      importer = @options[:importer].new(@options)
+      lambda do |path, parent_path|
+        [*importer.imports(path, parent_path)].map do |import|
+          source = import.source
+          [import.path.to_s, source&.to_s]
+        end
       end
     end
 
