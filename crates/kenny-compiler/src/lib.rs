@@ -395,6 +395,18 @@ pub(crate) struct DebugFn {
 }
 pub(crate) const DEBUG_EXACT: u32 = 1 << 31;
 
+/// A location (`loc_bits`: a line, or bit 31 and the offset of an inline record) as a Cranelift
+/// `SourceLoc`, whose top bit is Cranelift's own: the record's tag goes to bit 30.
+pub(crate) fn srcloc_bits(loc: u32) -> u32 {
+    debug_assert!(loc & (1 << 30) == 0, "a line or record offset past 2^30");
+    if loc & (1 << 31) != 0 { loc & !(1 << 31) | 1 << 30 } else { loc }
+}
+
+/// The location `srcloc_bits` encoded.
+pub(crate) fn loc_of_srcloc(bits: u32) -> u32 {
+    if bits & (1 << 30) != 0 { bits & !(1 << 30) | 1 << 31 } else { bits }
+}
+
 /// (name, params, returns) of every runtime function compiled code may call.
 pub const RUNTIME: &[(&str, &[ir::Type], &[ir::Type])] = &[
     ("kn_start", &[I32, I64, I64, I64, I64, I64, I64, I64, I64], &[I32]),
@@ -1063,7 +1075,7 @@ impl<M: Module> Compiler<M> {
     /// Tag the instructions emitted from here on with the current source line (for backtraces).
     pub(crate) fn set_srcloc(&mut self, fx: &mut Fx) {
         let loc = self.loc_bits();
-        fx.b.set_srcloc(ir::SourceLoc::new(loc));
+        fx.b.set_srcloc(ir::SourceLoc::new(srcloc_bits(loc)));
     }
 
     /// Keep the call sites' source locations of a compiled function (see `DebugFn`).
@@ -1073,8 +1085,8 @@ impl<M: Module> Compiler<M> {
         for cs in code.buffer.call_sites() {
             let at = cs.ret_addr.saturating_sub(1);
             let i = srclocs.partition_point(|s| s.end <= at);
-            let Some(s) = srclocs.get(i).filter(|s| s.start <= at && !s.loc.is_default()) else { continue };
-            let loc = s.loc.bits();
+            let Some(s) = srclocs.get(i).filter(|s| s.start <= at && s.loc.is_abs() && !s.loc.as_abs().is_default()) else { continue };
+            let loc = loc_of_srcloc(s.loc.as_abs().bits());
             if calls.last().is_some_and(|l| l.1 == loc) {
                 continue;
             }
@@ -1192,7 +1204,7 @@ impl<M: Module> Compiler<M> {
         let i = self.sym_index(name);
         // (filled at startup, before any Ruby code runs: the load may move to where the
         // value is used, often a cold path)
-        fx.b.ins().load(I64, mem().with_readonly().with_can_move(), fx.syms, (i * 8) as i32)
+        fx.b.ins().load(I64, mem().with_readonly(true).with_can_move(true), fx.syms, (i * 8) as i32)
     }
     pub(crate) fn cache_ptr(&mut self, fx: &mut Fx, words: usize) -> Value {
         let i = self.cache_alloc(words);
