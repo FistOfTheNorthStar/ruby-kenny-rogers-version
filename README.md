@@ -464,7 +464,11 @@ CRuby's, and `Ripper#state`/`#token` are nil.
   thread is inside a native method that isn't audited (`KENNY_GC_COMPACT_STATS=2` names
   them). In the blog example under load that is every major so far: on macOS 102 of 102 on
   its pages and 638 of 638 while it also creates and updates posts and comments, on Linux
-  (aarch64) 77 of 77 and 667 of 667 (none before precise stack maps). A method not audited
+  (aarch64) 77 of 77 and 667 of 667 (none before precise stack maps). So it is in the gem
+  smoke tests (`tests/gems`), the server tests and `bench/` on macOS: 15 of 15, 2 of 2 and
+  3 of 3 (7 of 15 and 2 of 3 before `require`, YAML loading, `eval` and others were
+  audited); with every collection a major one (`KENNY_GC_GENERATIONAL=0 KENNY_GC_MIN=500
+  KENNY_GC_COMPACT=always`) 683 of 691 in the gem tests (574 before). A method not audited
   yet still makes a collection skip compaction. Precise frames need frame pointers on every
   frame: Apple platforms keep them, and
   on Linux the runtime and the C it builds are compiled with them (`.cargo/config.toml`).
