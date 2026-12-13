@@ -12,7 +12,7 @@ aes = "0.9.3"
 md-5 = { version = "0.11.0", features = ["oid"] }
 sha1 = { version = "0.11.0", features = ["oid"] }
 sha2 = { version = "0.11.1", features = ["oid"] }
-rsa = { version = "=0.10.0-rc.22", default-features = false, features = ["std", "encoding"] }
+rsa = { version = "=0.10.0-rc.22", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
 corosensei = "0.3.4"
 html5ever = "=0.40.1"
 httparse = "1.10.1"
