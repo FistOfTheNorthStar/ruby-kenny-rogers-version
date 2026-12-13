@@ -231,7 +231,6 @@ suites, Jekyll, Mastodon, Discourse) under Kenny:
 
 Not yet: OpenSSL DSA/DH and X25519/Ed448 keys, encrypted private keys, TLS session
 serialization (`Session#to_der`),
-UDP `sendto`/`recvfrom`,
 `JSON::ResumableParser`, C extensions that use CRuby's internal headers (rbs).
 
 On `gem-fixes-4`:
