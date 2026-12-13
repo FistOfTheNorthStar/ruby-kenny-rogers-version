@@ -287,8 +287,8 @@ pub(super) fn init_pkey(ossl: *mut Class) -> (*mut Class, *mut Class) {
             Rsa::Priv(k) => {
                 let pr = k.primes();
                 v.push(uint_bytes(k.d()));
-                v.push(pr.first().map_or(QNIL, uint_bytes));
-                v.push(pr.get(1).map_or(QNIL, uint_bytes));
+                v.push(pr.first().map_or(QNIL, |p| uint_bytes(p.as_ref())));
+                v.push(pr.get(1).map_or(QNIL, |q| uint_bytes(q.as_ref())));
                 v.push(k.dp().map_or(QNIL, uint_bytes));
                 v.push(k.dq().map_or(QNIL, uint_bytes));
                 v.push(k.qinv().map_or(QNIL, |q| uint_bytes(&q.retrieve())));

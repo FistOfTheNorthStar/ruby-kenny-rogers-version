@@ -28,7 +28,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - name: Gems the tests use
-        run: gem install --no-document sqlite3:1.7.3 sassc:2.4.0 execjs:2.10.0 rack:3.2.8
+        run: gem install --no-document sqlite3:1.7.3 sassc:2.4.0 execjs:2.10.0 rack:3.2.9
       - name: Build
         run: cargo build --release
       - name: Test
