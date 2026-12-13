@@ -305,7 +305,7 @@ p [FlatAry.new(%w[a b]), "c"].flatten, [[FlatAry.new([1, [2]])]].flatten(1).size
 # ten-argument form's isdst says otherwise, a skipped one is moved forward; Date#to_time of a
 # Julian date is that day
 old_tz = ENV["TZ"]
-ENV["TZ"] = "US/Eastern"
+ENV["TZ"] = "America/New_York"
 p Time.local(2005, 10, 30, 1, 0, 0), Time.local(2005, 4, 3, 2, 30), Time.local(1950, 6, 1)
 p Time.local(0, 30, 1, 30, 10, 2005, 0, 0, true, nil), Time.local(0, 30, 1, 30, 10, 2005, 0, 0, false, nil)
 require "date"
