@@ -25,6 +25,24 @@ pub trait Fs: std::fmt::Debug {
     }
 }
 
+/// Asked for each Sass `@import` before grass looks the URL up itself (Kenny: libsass's custom
+/// importers, as the sassc gem's `SassC::Importer`).
+pub trait Importer: std::fmt::Debug {
+    /// `url` as written in the `@import`, `parent` the path of the stylesheet it is in.
+    ///
+    /// `Ok(None)`: not handled, grass looks it up. `Ok(Some(entries))`: import these, in order
+    /// (none for an empty list). `Err(message)`: the import fails with that message.
+    fn import(&self, url: &str, parent: &Path) -> Result<Option<Vec<ImportEntry>>, String>;
+}
+
+/// One stylesheet an [`Importer`] imports: with `source`, that text, parsed as SCSS and named
+/// `path`; without, `path` looked up as an `@import` of it would be.
+#[derive(Debug, Clone)]
+pub struct ImportEntry {
+    pub path: String,
+    pub source: Option<String>,
+}
+
 /// Use [`std::fs`] to read any files from disk.
 ///
 /// This is the default file system implementation.

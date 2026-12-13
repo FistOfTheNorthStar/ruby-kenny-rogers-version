@@ -940,12 +940,42 @@ impl<'a> Visitor<'a> {
     }
 
     fn visit_dynamic_import_rule(&mut self, dynamic_import: &AstSassImport) -> SassResult<()> {
-        let stylesheet = self.load_style_sheet(&dynamic_import.url, true, dynamic_import.span)?;
+        if let Some(importer) = self.options.importer {
+            let entries = importer
+                .import(&dynamic_import.url, &self.current_import_path)
+                .map_err(|msg| -> Box<SassError> { (msg, dynamic_import.span).into() })?;
+            if let Some(entries) = entries {
+                for entry in entries {
+                    let stylesheet = match entry.source {
+                        Some(source) => {
+                            let file = self.map.add_file(entry.path.clone(), source);
+                            self.files.push(file.clone());
+                            ScssParser::new(
+                                Lexer::new_from_file(&file),
+                                self.options,
+                                file.span.subspan(0, 0),
+                                Path::new(&entry.path),
+                            )
+                            .__parse()?
+                        }
+                        None => self.load_style_sheet(&entry.path, true, dynamic_import.span)?,
+                    };
+                    self.visit_imported_stylesheet(stylesheet, dynamic_import.span)?;
+                }
+                return Ok(());
+            }
+        }
 
+        let stylesheet = self.load_style_sheet(&dynamic_import.url, true, dynamic_import.span)?;
+        self.visit_imported_stylesheet(stylesheet, dynamic_import.span)
+    }
+
+    /// A stylesheet an `@import` (at `span`) loaded, visited in the current stylesheet
+    fn visit_imported_stylesheet(&mut self, stylesheet: StyleSheet, span: Span) -> SassResult<()> {
         let url = stylesheet.url.clone();
 
         if self.active_modules.contains(&url) {
-            return Err(("This file is already being loaded.", dynamic_import.span).into());
+            return Err(("This file is already being loaded.", span).into());
         }
 
         self.active_modules.insert(url.clone());

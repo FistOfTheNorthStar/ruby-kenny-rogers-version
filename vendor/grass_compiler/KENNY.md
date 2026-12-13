@@ -16,6 +16,12 @@ adds this directory has it unchanged; what Kenny adds on top:
   `look_up_pos`, which panics on a position outside every file.
 - `@supports` rules' span starts at the `@`, as other at-rules' do (it was the body's span),
   so their mapping, and an error about one, points at the rule.
+- Custom importers. An `Importer` (`src/fs.rs`), set with `Options::importer`, is asked for
+  each Sass `@import` before grass's own lookup, with the URL as written and the path of the
+  importing stylesheet. It can leave the import to grass, import nothing, or return a list of
+  stylesheets: one with `source` is that text, parsed as SCSS and named by its path (its
+  `url`, so the path its own imports are asked with); one without is that path looked up as
+  an `@import` of it. Kenny uses it for the sassc gem's custom `SassC::Importer`.
 
 Kenny turns the map into sassc's JSON, URL comment and embedded map in
 crates/kenny-runtime/src/assets.rs (`SourceMapOpts`).
