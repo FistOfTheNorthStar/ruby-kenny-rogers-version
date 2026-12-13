@@ -1,0 +1,72 @@
+[UDPSocket, IPSocket, BasicSocket, IO]
+["AF_INET", "127.0.0.1", "127.0.0.1"]
+true
+5
+"hello"
+#<Encoding:BINARY (ASCII-8BIT)>
+"AF_INET"
+"127.0.0.1"
+"127.0.0.1"
+true
+5
+"reply"
+5
+"again"
+3
+"six"
+"AF_INET6"
+"::1"
+"::1"
+true
+0
+true
+9
+"connected"
+"back"
+"one"
+"two"
+""
+"abc"
+:wait_readable
+IO::EAGAINWaitReadable
+"Resource temporarily unavailable - recvfrom(2) would block"
+true
+:wait_readable
+:wait_readable
+1
+true
+"ready"
+true
+"ready"
+"AF_INET"
+"127.0.0.1"
+true
+"into"
+4
+"sock"
+Addrinfo
+"127.0.0.1"
+true
+true
+4
+"info"
+Addrinfo
+"127.0.0.1"
+:wait_readable
+Errno::EDESTADDRREQ
+"Destination address required - send(2)"
+Errno::EDESTADDRREQ
+"Destination address required - send(2)"
+"peek"
+"peek"
+"peek"
+:wait_readable
+499999500000
+nil
+true
+5
+nil
+true
+"wake"
+false
+true
