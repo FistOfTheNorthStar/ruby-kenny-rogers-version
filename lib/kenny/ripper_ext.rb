@@ -3,7 +3,10 @@
 # (the prism gem's drop-in Ripper) walk Prism's tree and send Ripper's events to this Ripper
 # object, so the stdlib's subclasses (Ripper::SexpBuilder for `Ripper.sexp`, ActionView's render
 # parser ...) work; `Ripper.lex` and Ripper::Lexer use Prism.lex_compat, Prism's Ripper-compatible
-# token stream (the tree walk doesn't produce every scanner event). The backend is
+# token stream (the tree walk doesn't produce every scanner event), with the lexer states of
+# spaces, comments and heredoc ends corrected to CRuby's. In a scanner event, `#token` and
+# `#state` are the text and state that token stream gives the token at the event's position
+# (lexed on the first call in a parse). The backend is
 # kenny/ripper_prism.rb, compiled in only when the program can parse with Ripper (see
 # `__kenny_backend`); Prism's Ruby library must be the version of the libprism Kenny links
 # (see crates/kenny/src/prism.rs), else parsing raises NotImplementedError.
@@ -111,12 +114,13 @@ class Ripper
     @__kenny_parser&.column
   end
 
+  # (in a scanner event, the token's lexer state and text as Ripper.lex gives them; else nil)
   def state
-    nil
+    @__kenny_parser&.kenny_state
   end
 
   def token
-    nil
+    @__kenny_parser&.kenny_token
   end
 
   attr_accessor :yydebug, :debug_output
