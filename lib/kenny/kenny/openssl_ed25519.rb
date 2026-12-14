@@ -128,6 +128,7 @@ module OpenSSL
       case decoded[0]
       when :ed_priv, :ed_pub then "ED25519"
       when :ec_priv, :ec_pub, :ec_params then "id-ecPublicKey"
+      when :dh_params then "dhKeyAgreement"
       else Kenny::OID.sn(oid.to_s) || oid.to_s
       end
     end
@@ -142,14 +143,28 @@ module OpenSSL
         key
       when :ed_priv then PKey.__kenny_ed25519(k[1], nil)
       when :ed_pub then PKey.__kenny_ed25519(nil, k[1])
+      when :dh_params
+        key = DH.allocate
+        key.__send__(:__kenny_init, k[1], k[2], k[3], nil, nil)
+        key.instance_variable_set(:@provider, true)
+        key
       when :encrypted then raise NotImplementedError, "encrypted private keys are not supported by Kenny"
+      when :other then DH.__kenny_key_forms if k[1] == Kenny::PKeyDER::DH_OID
       end
     end
 
-    # Kenny reads RSA keys (PKCS#1, PKCS#8, SPKI), EC keys (SEC1, PKCS#8, SPKI, EC PARAMETERS)
-    # and Ed25519 keys (PKCS#8, SPKI), in PEM or DER; encrypted keys are not supported.
+    # Kenny reads RSA keys (PKCS#1, PKCS#8, SPKI), EC keys (SEC1, PKCS#8, SPKI, EC PARAMETERS),
+    # Ed25519 keys (PKCS#8, SPKI) and DH parameters (PKCS#3), in PEM or DER; encrypted keys and
+    # DH keys in PKCS#8 or SPKI form are not supported. DER DH parameters come first, as in
+    # OpenSSL, so a DER SEQUENCE of two INTEGERs (such as a PKCS#1 RSA public key) is a DH.
     def self.read(data, pass = nil)
       s = __kenny_input(data)
+      k = Kenny::PKeyDER.decode(s.b, %i[dh_params])
+      if k
+        # (but three INTEGERs, none negative, are DSA parameters to OpenSSL, which tries them first)
+        __kenny_unknown_type("DSA", "d2i_DSAparams") if k[3] && k[3] >= 0
+        return __kenny_key(k)
+      end
       key = RSA.allocate
       return key if key.__send__(:__load, s)
       k = Kenny::PKeyDER.decode_input(s)
@@ -172,9 +187,10 @@ module OpenSSL
     end
 
     # generate_key("RSA", rsa_keygen_bits: ..), ("EC", ec_paramgen_curve: ..), ("ED25519"), or
-    # generate_key(EC parameters)
+    # generate_key(EC or DH parameters)
     def self.generate_key(algo, options = {})
       return EC.generate(algo.group) if algo.is_a?(EC)
+      return DH.__kenny_generate(algo) if algo.is_a?(DH)
       opts = (options || {}).to_h { |k, v| [k.to_s, v] }
       case algo.to_s.upcase
       when "RSA"
@@ -193,6 +209,7 @@ module OpenSSL
       opts = (options || {}).to_h { |k, v| [k.to_s, v] }
       unless algo.to_s.casecmp?("EC")
         __kenny_unknown_type(algo, "EVP_PKEY_CTX_new") unless OTHER_TYPES.include?(algo.to_s.upcase)
+        DH.__kenny_paramgen if algo.to_s.casecmp?("DH")
         raise NotImplementedError, "OpenSSL::PKey.generate_parameters(#{algo.inspect}) is not supported by Kenny (EC is)"
       end
       curve = opts["ec_paramgen_curve"] or raise PKeyError, "EVP_PKEY_paramgen: no parameters set"

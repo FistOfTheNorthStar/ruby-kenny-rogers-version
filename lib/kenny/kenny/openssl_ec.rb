@@ -9,13 +9,16 @@
 module Kenny
   # The keys DER and PEM text hold, as OpenSSL's decoders see them (ossl_pkey_read_generic):
   #   [:ec_priv, curve, scalar, point or nil], [:ec_pub, curve, point], [:ec_params, curve],
-  #   [:ed_priv, seed], [:ed_pub, key], [:other, algorithm OID], [:encrypted]
+  #   [:ed_priv, seed], [:ed_pub, key], [:dh_params, p, g, privateValueLength or nil],
+  #   [:other, algorithm OID], [:encrypted]
   # PEM text: the first private key, else the first public key, else the first parameters.
+  # DER: DH parameters first, as OpenSSL's decoders try them first.
   module PKeyDER
     module_function
 
     EC_OID = "1.2.840.10045.2.1"
     ED25519_OID = "1.3.101.112"
+    DH_OID = "1.2.840.113549.1.3.1"
 
     def decode_input(s)
       s = s.b
@@ -28,17 +31,18 @@ module Kenny
         when "ENCRYPTED PRIVATE KEY" then [:encrypted]
         when "PUBLIC KEY" then der && spki(der)
         when "EC PARAMETERS" then der && params(der)
+        when "DH PARAMETERS" then der && dh_params(der)
         when "RSA PRIVATE KEY", "RSA PUBLIC KEY" then [:other, "1.2.840.113549.1.1.1"]
         end
       rescue OpenSSL::ASN1::ASN1Error, NoMethodError, TypeError
         nil
       end
       found.find { |k| k[0] == :encrypted || k[0].end_with?("priv") } || found.find { |k| k[0].end_with?("pub") } ||
-        found.find { |k| k[0] == :ec_params } || found.first
+        found.find { |k| k[0].end_with?("params") } || found.first
     end
 
-    def decode(der)
-      %i[pkcs8 sec1 spki params].each do |m|
+    def decode(der, kinds = %i[dh_params pkcs8 sec1 spki params])
+      kinds.each do |m|
         k = begin
           __send__(m, der)
         rescue OpenSSL::ASN1::ASN1Error, NoMethodError, TypeError
@@ -110,6 +114,17 @@ module Kenny
     def params(der)
       t, c = Kenny::DER.unwrap(der)
       t == 6 ? [:ec_params, curve_of(c)] : nil
+    end
+
+    # DHparameter (PKCS #3): SEQUENCE { prime, base, privateValueLength OPTIONAL }, all INTEGERs
+    def dh_params(der)
+      t, c = Kenny::DER.unwrap(der)
+      return nil unless t == 0x30
+      kids = Kenny::DER.children(c)
+      return nil unless [2, 3].include?(kids.size) && kids.all? { |k| k[0] == 2 }
+      p, g, len = kids.map { |k| Kenny::DER.int_value(k[1]) }
+      return nil if p.negative? || g.negative?
+      [:dh_params, p, g, len]
     end
 
     def ctx(n, body) = (0xa0 | n).chr.b << Kenny::DER.length_octets(body.bytesize) << body
