@@ -148,7 +148,7 @@ Kenny supports **Ruby 3.4 and Ruby 4.0** (the repository's `.ruby-version` is 3.
 against an installed Ruby. It picks, in order:
 
 1. the one `KENNY_RUBY` names,
-2. the version in the program's `.ruby-version` (or `.tool-versions`, next to it or above), found among rvm, rbenv, asdf, chruby and mise installs,
+2. the version in the program's `.ruby-version` (or `.tool-versions`, next to it or above), found among rvm, rbenv, asdf, chruby, mise and rv installs,
 3. `ruby` on `PATH`.
 
 That Ruby's standard library and gems are what goes into the binary, and the program behaves as
@@ -161,7 +161,7 @@ version prints a warning: the program gets that Ruby's libraries but behaves as 
 **Gems.** When the program has a `Gemfile.lock` next to it (or in a parent directory),
 `kenny build` resolves the locked gems itself from the installed gem directories (`BUNDLE_PATH`'s
 first, from the environment or the app's `.bundle/config`, then that Ruby's, `GEM_HOME`/`GEM_PATH`,
-`~/.gem`, rvm, rbenv) and compiles them in. Groups listed in
+`~/.gem`, rvm, rbenv, rv) and compiles them in. Groups listed in
 `BUNDLE_WITHOUT` (default `development:test`) are left out, and `require "bundler/setup"` /
 `Bundler.require(*Rails.groups)` work in the binary. Without a lock file, `-I` adds load paths:
 `tools/gem-paths.rb NAME VERSION` prints the `-I` flags for an installed gem and its

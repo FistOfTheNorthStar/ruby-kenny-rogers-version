@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 
 # An installed Ruby `$1` (exact, or the newest $1.*), as kenny finds it.
 find_ruby() {
-  for root in "$HOME/.rvm/rubies/ruby-" "$HOME/.rbenv/versions/" "$HOME/.asdf/installs/ruby/" "$HOME/.rubies/ruby-" "$HOME/.local/share/mise/installs/ruby/" "/opt/rubies/ruby-"; do
+  for root in "$HOME/.rvm/rubies/ruby-" "$HOME/.rbenv/versions/" "$HOME/.asdf/installs/ruby/" "$HOME/.rubies/ruby-" "$HOME/.local/share/mise/installs/ruby/" "$HOME/.local/share/rv/rubies/ruby-" "/opt/rubies/ruby-"; do
     found=$(for d in "$root$1" "$root$1".*; do [ -x "$d/bin/ruby" ] && echo "${d##*[-/]} $d"; done | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | cut -d' ' -f2-)
     if [ -n "$found" ]; then echo "$found/bin/ruby"; return 0; fi
   done
@@ -23,7 +23,7 @@ find_ruby() {
 }
 
 if [ -n "$1" ]; then
-  KENNY_RUBY=$(find_ruby "$1") || { echo "no Ruby $1 installed (rvm, rbenv, asdf, chruby, mise)" >&2; exit 2; }
+  KENNY_RUBY=$(find_ruby "$1") || { echo "no Ruby $1 installed (rvm, rbenv, asdf, chruby, mise, rv)" >&2; exit 2; }
 elif [ -z "$KENNY_RUBY" ]; then
   v=$(sed -n '1{s/^ruby-//;s/@.*//;p;}' .ruby-version 2>/dev/null)
   [ -n "$v" ] && KENNY_RUBY=$(find_ruby "$v")

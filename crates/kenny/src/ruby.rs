@@ -1,7 +1,7 @@
 //! The Ruby a program is built against: its standard library and gems are what Kenny
 //! compiles in. In order: `KENNY_RUBY` (a ruby executable), the version a `.ruby-version` or
 //! `.tool-versions` next to the program (or above it) names, found among rvm, rbenv, asdf,
-//! chruby and mise installs, then `ruby` on PATH.
+//! chruby, mise and rv installs, then `ruby` on PATH.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -72,7 +72,7 @@ fn choose(src: &Path) -> (PathBuf, Option<(PathBuf, Vec<PathBuf>)>) {
             // fine when it is that version)
             let on_path = Command::new("ruby").args(["-e", "print RUBY_VERSION"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
             if !on_path.is_some_and(|v| v == want || v.starts_with(&format!("{want}."))) {
-                eprintln!("kenny: {} asks for Ruby {want}, which isn't installed (rvm, rbenv, asdf, chruby, mise); using `ruby` on PATH", file.display());
+                eprintln!("kenny: {} asks for Ruby {want}, which isn't installed (rvm, rbenv, asdf, chruby, mise, rv); using `ruby` on PATH", file.display());
             }
             (PathBuf::from("ruby"), None)
         }
@@ -113,12 +113,13 @@ fn version_key(v: &str) -> Vec<u64> {
 fn find_install(want: &str) -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     // (dir holding one directory per installed Ruby, prefix of those names, rvm-style)
-    let roots: [(PathBuf, &str); 6] = [
+    let roots: [(PathBuf, &str); 7] = [
         (home.join(".rvm/rubies"), "ruby-"),
         (home.join(".rbenv/versions"), ""),
         (home.join(".asdf/installs/ruby"), ""),
         (home.join(".rubies"), "ruby-"),
         (home.join(".local/share/mise/installs/ruby"), ""),
+        (home.join(".local/share/rv/rubies"), "ruby-"),
         (PathBuf::from("/opt/rubies"), "ruby-"),
     ];
     for (root, prefix) in roots {
@@ -143,6 +144,8 @@ fn find_install(want: &str) -> Option<PathBuf> {
 
 /// rvm installs gems outside a Ruby's own directory and sets GEM_HOME for the shell's current
 /// Ruby only: for an rvm Ruby `exe` (`~/.rvm/rubies/ruby-X/bin/ruby`), its own gem directories.
+/// (rv lays its Rubies out the same way, `~/.local/share/rv/rubies/ruby-X`, but installs gems
+/// into the Ruby's own directory: no `gems/ruby-X` beside `rubies`, and nothing to set.)
 fn rvm_gem_env(exe: &Path) -> Option<(PathBuf, Vec<PathBuf>)> {
     let name = exe.parent()?.parent()?.file_name()?.to_string_lossy().into_owned();
     let rubies = exe.parent()?.parent()?.parent()?;
@@ -151,6 +154,9 @@ fn rvm_gem_env(exe: &Path) -> Option<(PathBuf, Vec<PathBuf>)> {
     }
     let gems = rubies.parent()?.join("gems");
     let own = gems.join(&name);
+    if !own.is_dir() {
+        return None;
+    }
     let global = gems.join(format!("{name}@global"));
     let path = [own.clone(), global].into_iter().filter(|p| p.is_dir()).collect();
     Some((own, path))

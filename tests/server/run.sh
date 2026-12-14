@@ -11,7 +11,7 @@ root=$(pwd)
 
 if [ -z "$KENNY_RUBY" ]; then
   v=$(sed -n '1{s/^ruby-//;s/@.*//;p;}' .ruby-version)
-  for d in "$HOME/.rvm/rubies/ruby-$v" "$HOME/.rbenv/versions/$v" "$HOME/.asdf/installs/ruby/$v" "$HOME/.rubies/ruby-$v" "$HOME/.local/share/mise/installs/ruby/$v"; do
+  for d in "$HOME/.rvm/rubies/ruby-$v" "$HOME/.rbenv/versions/$v" "$HOME/.asdf/installs/ruby/$v" "$HOME/.rubies/ruby-$v" "$HOME/.local/share/mise/installs/ruby/$v" "$HOME/.local/share/rv/rubies/ruby-$v"; do
     [ -x "$d/bin/ruby" ] && { KENNY_RUBY="$d/bin/ruby"; break; }
   done
 fi
