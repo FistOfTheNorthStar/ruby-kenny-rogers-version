@@ -431,9 +431,10 @@ locals), so `ERB#result(binding)` works.
 <summary><b>Bundler, socket, FFI</b></summary>
 
 Bundler's runtime API on gems resolved at build time;
-the socket library: `TCPSocket`/`TCPServer`, `UNIXSocket`/`UNIXServer` (and `.pair`),
-`Socket` on sockaddr strings (`connect`/`connect_nonblock`/`bind`/`listen`/`accept`),
-`Addrinfo`, `Socket::Option` (UDP's `sendto`/`recvfrom` and `send_io`: not yet;
+the socket library: `TCPSocket`/`TCPServer`, `UDPSocket`, `UNIXSocket`/`UNIXServer` (and
+`.pair`), `Socket` on sockaddr strings (`connect`/`connect_nonblock`/`bind`/`listen`/`accept`,
+and on datagram sockets `send` to an address and `recvfrom`/`recvfrom_nonblock`),
+`Addrinfo`, `Socket::Option` (`send_io`/`recv_io`: not yet;
 name resolution blocks); FFI bindings load (their
 declarations work) but calling a C function through FFI raises NotImplementedError. As with
 the ffi gem, `ffi_lib` raises LoadError when the library isn't installed, so optional native

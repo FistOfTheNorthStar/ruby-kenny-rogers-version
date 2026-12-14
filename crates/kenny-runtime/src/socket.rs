@@ -1,9 +1,9 @@
 //! Native primitives behind Kenny's `socket` library (lib/kenny/socket.rb defines the
-//! classes): name resolution, socket(2)/connect(2)/bind(2)/listen(2)/accept(2) and friends
-//! on plain file descriptors that the Ruby layer wraps in IO objects, and socket addresses
-//! as CRuby passes them around: the bytes of a `struct sockaddr_*` in a binary String.
-//! A thread waiting to connect or accept parks until the fd is ready (docs/LANGUAGE.md
-//! rule 4).
+//! classes): name resolution, socket(2)/connect(2)/bind(2)/listen(2)/accept(2), datagram
+//! sendto(2)/recvfrom(2) and friends on plain file descriptors that the Ruby layer wraps in
+//! IO objects, and socket addresses as CRuby passes them around: the bytes of a
+//! `struct sockaddr_*` in a binary String. A thread waiting to connect, accept, send or
+//! receive parks until the fd is ready (docs/LANGUAGE.md rule 4).
 
 use crate::core::*;
 use std::ffi::{CStr, CString};
@@ -600,6 +600,96 @@ fn init_socket() {
             }
         }
     }
+    // sendto(fd, mesg, flags, dest) -> bytes sent; dest a sockaddr, or nil for the connected peer
+    // (an optional 5th argument is the error message's label)
+    defs(k, "sendto", 4, 5, |_, a, _| {
+        let fd = okv!(fd_arg(a[0]));
+        let mesg = okv!(bytes_of(a[1]));
+        let flags = okv!(int_of(a[2]));
+        let dest = if a[3] == QNIL { None } else { Some(okv!(sa_of(a[3]))) };
+        let label = a.get(4).copied().filter(|v| is_str(*v)).map(|v| String::from_utf8_lossy(&rstr(v).b).into_owned());
+        loop {
+            let (n, e) = nonblocking(fd, || {
+                let (sa, len) = match &dest {
+                    Some((ss, len)) => (ss as *const _ as *const libc::sockaddr, *len),
+                    None => (std::ptr::null(), 0),
+                };
+                // (sound: mesg.len() bytes of mesg are read; sa is null, or len <= its storage's size)
+                let n = unsafe { libc::sendto(fd, mesg.as_ptr() as *const libc::c_void, mesg.len(), flags, sa, len) };
+                (n, errno())
+            });
+            if n >= 0 {
+                return mkfix(n as i64);
+            }
+            if !matches!(e, libc::EAGAIN | libc::EINTR) {
+                let what = label.as_deref().unwrap_or(if dest.is_some() { "sendto(2)" } else { "send(2)" });
+                return sys_fail(e, what);
+            }
+            // (a full send buffer: park until there is room, other threads keep running)
+            if let Err(x) = crate::io::wait_fd(fd, libc::POLLOUT) {
+                return x;
+            }
+        }
+    });
+    // recvfrom(fd, maxlen, flags, nonblock, exception) -> [data, sockaddr] (or :wait_readable)
+    defs(k, "recvfrom", 5, 5, |_, a, _| {
+        let fd = okv!(fd_arg(a[0]));
+        if !is_fix(a[1]) {
+            return type_error(&format!("no implicit conversion of {} into Integer", class_name(real_class(a[1]))));
+        }
+        let maxlen = fix(a[1]);
+        if maxlen < 0 {
+            return arg_error("negative string size (or size too big)");
+        }
+        if maxlen > i32::MAX as i64 {
+            return raise(rt().c.range_error, &format!("integer {maxlen} too big to convert to 'int'"));
+        }
+        let maxlen = maxlen as usize;
+        let flags = okv!(int_of(a[2]));
+        let attempt = || {
+            nonblocking(fd, || {
+                let mut buf = vec![0u8; maxlen];
+                // (sound: a sockaddr_storage is plain integers, all zero is a valid one)
+                let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+                let mut len = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+                // (sound: buf has maxlen bytes and len is ss's size, so recvfrom(2) writes within both)
+                let n = unsafe { libc::recvfrom(fd, buf.as_mut_ptr() as *mut libc::c_void, maxlen, flags, &mut ss as *mut _ as *mut libc::sockaddr, &mut len) };
+                (n, errno(), buf, ss, len)
+            })
+        };
+        let received = |n: isize, buf: Vec<u8>, ss: libc::sockaddr_storage, len: libc::socklen_t| {
+            // (with MSG_TRUNC Linux returns the datagram's full length, which may be more than maxlen)
+            let data = bin(&buf[..(n as usize).min(maxlen)]);
+            let sa = sa_bytes(&ss, len);
+            ary_new(vec![data, sa])
+        };
+        if truthy(a[3]) {
+            let (n, e, buf, ss, len) = attempt();
+            if n >= 0 {
+                return received(n, buf, ss, len);
+            }
+            if matches!(e, libc::EAGAIN | libc::EINTR) {
+                if !truthy(a[4]) {
+                    return mksym(sym("wait_readable"));
+                }
+                return crate::io::raise_would_block(libc::EAGAIN, false, "recvfrom(2)");
+            }
+            return sys_fail(e, "recvfrom(2)");
+        }
+        loop {
+            // (wait for a datagram parked, not in recvfrom(2): other threads keep running)
+            if let Err(x) = crate::io::wait_fd(fd, libc::POLLIN) {
+                return x;
+            }
+            let (n, e, buf, ss, len) = attempt();
+            if n >= 0 {
+                return received(n, buf, ss, len);
+            }
+            if !matches!(e, libc::EAGAIN | libc::EINTR) {
+                return sys_fail(e, "recvfrom(2)");
+            }
+        }
+    });
     fn name_of(fd: i32, peer: bool) -> Result<(libc::sockaddr_storage, libc::socklen_t), V> {
         let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
         let mut len = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;

@@ -1,9 +1,9 @@
 # The socket library for Kenny binaries: BasicSocket, IPSocket, TCPSocket, TCPServer,
-# UNIXSocket, UNIXServer, Socket (raw sockets, socket addresses, name resolution),
+# UDPSocket, UNIXSocket, UNIXServer, Socket (raw sockets, socket addresses, name resolution),
 # Addrinfo and Socket::Option on native primitives (kenny-runtime/src/socket.rs).
 # Sockets are IO objects on their file descriptor; a socket address is the bytes of a
-# `struct sockaddr_*` in a binary String, as in CRuby. UDP's sendto/recvfrom and passing
-# file descriptors (send_io/recv_io) are not provided.
+# `struct sockaddr_*` in a binary String, as in CRuby. UDP datagram I/O (send to an address,
+# recvfrom) is provided; passing file descriptors (send_io/recv_io) is not.
 require "kenny/socket_native"
 
 class SocketError < StandardError; end
@@ -66,17 +66,25 @@ class BasicSocket < IO
   def do_not_reverse_lookup = true
   def do_not_reverse_lookup=(_v); end
 
-  def send(mesg, _flags = 0, *_dest)
-    write(mesg)
+  # (with a destination, or on a datagram socket: sendto(2)/recvfrom(2), honouring flags; a
+  # stream socket is written and read as an IO)
+  def send(mesg, flags = 0, *dest)
+    return write(mesg) if dest.empty? && !__kenny_dgram?
+    Kenny::SocketNative.sendto(fileno, mesg, flags, dest.empty? ? nil : Socket.__kenny_sockaddr(dest[0]))
   end
 
-  def recv(maxlen, _flags = 0, outbuf = nil)
+  def recv(maxlen, flags = 0, outbuf = nil)
+    return __kenny_recvfrom(maxlen, flags, outbuf, false, true)[0] if __kenny_dgram?
     outbuf ? readpartial(maxlen, outbuf) : readpartial(maxlen)
   rescue EOFError
     ""
   end
 
-  def recv_nonblock(maxlen, _flags = 0, buf = nil, exception: true)
+  def recv_nonblock(maxlen, flags = 0, buf = nil, exception: true)
+    if __kenny_dgram?
+      r = __kenny_recvfrom(maxlen, flags, buf, true, exception)
+      return r.is_a?(Symbol) ? r : r[0]
+    end
     r = buf ? read_nonblock(maxlen, buf, exception: exception) : read_nonblock(maxlen, exception: exception)
     r.nil? ? "" : r
   rescue EOFError
@@ -84,6 +92,18 @@ class BasicSocket < IO
   end
 
   private
+
+  # [data, sockaddr] of one datagram (or :wait_readable); outbuf, when given, holds the data
+  def __kenny_recvfrom(maxlen, flags, outbuf, nonblock, exception)
+    r = Kenny::SocketNative.recvfrom(fileno, maxlen, flags, nonblock, exception)
+    return r if r.is_a?(Symbol) || outbuf.nil?
+    [outbuf.replace(r[0]), r[1]]
+  end
+
+  def __kenny_dgram?
+    @__kenny_socktype ||= __kenny_socktype
+    @__kenny_socktype == Socket::SOCK_DGRAM
+  end
 
   def __kenny_family
     Kenny::SocketNative.sockaddr_family(getsockname)
@@ -137,6 +157,47 @@ class TCPServer < TCPSocket
   def accept_nonblock(exception: true)
     r = Kenny::SocketNative.accept2(fileno, true, exception)
     r.is_a?(Symbol) ? r : TCPSocket.__for_fd(r[0])
+  end
+end
+
+class UDPSocket < IPSocket
+  def initialize(family = Socket::AF_INET)
+    super(Kenny::SocketNative.socket(Socket.__kenny_family(family), Socket::SOCK_DGRAM, 0), "r+")
+    binmode
+    self.sync = true
+  end
+
+  def bind(host, port) = Kenny::SocketNative.bind(fileno, __kenny_sockaddr(host, port))
+  def connect(host, port) = Kenny::SocketNative.connect(fileno, __kenny_sockaddr(host, port), false, true)
+
+  # send(mesg, flags), send(mesg, flags, sockaddr) or send(mesg, flags, host, port)
+  def send(mesg, flags = 0, *dest)
+    return super unless dest.size == 2
+    Kenny::SocketNative.sendto(fileno, mesg, flags, __kenny_sockaddr(dest[0], dest[1]))
+  end
+
+  def recvfrom(maxlen, flags = 0)
+    data, sa = __kenny_recvfrom(maxlen, flags, nil, false, true)
+    [data, __kenny_addr(sa)]
+  end
+
+  def recvfrom_nonblock(maxlen, flags = 0, outbuf = nil, exception: true)
+    r = __kenny_recvfrom(maxlen, flags, outbuf, true, exception)
+    r.is_a?(Symbol) ? r : [r[0], __kenny_addr(r[1])]
+  end
+
+  private
+
+  # host and port as a sockaddr of this socket's family ("" is any address, as in CRuby)
+  def __kenny_sockaddr(host, port)
+    flags = host == "" ? Socket::AI_PASSIVE : 0
+    Addrinfo.getaddrinfo(host == "" ? nil : host, port, __kenny_family, :DGRAM, nil, flags).first.to_sockaddr
+  end
+
+  # ["AF_INET", port, ip, ip] (as IPSocket#addr)
+  def __kenny_addr(sa)
+    port, ip = Socket.unpack_sockaddr_in(sa)
+    [Kenny::SocketNative.sockaddr_family(sa) == Socket::AF_INET6 ? "AF_INET6" : "AF_INET", port, ip, ip]
   end
 end
 
@@ -370,6 +431,16 @@ class Socket < BasicSocket
   def sysaccept
     fd, sa = Kenny::SocketNative.accept2(fileno, false, true)
     [fd, Addrinfo.__kenny(sa, nil, __kenny_socktype, 0)]
+  end
+
+  def recvfrom(maxlen, flags = 0)
+    data, sa = __kenny_recvfrom(maxlen, flags, nil, false, true)
+    [data, Addrinfo.__kenny(sa, nil, __kenny_socktype, 0)]
+  end
+
+  def recvfrom_nonblock(maxlen, flags = 0, outbuf = nil, exception: true)
+    r = __kenny_recvfrom(maxlen, flags, outbuf, true, exception)
+    r.is_a?(Symbol) ? r : [r[0], Addrinfo.__kenny(r[1], nil, __kenny_socktype, 0)]
   end
 
   def ipv6only!
