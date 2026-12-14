@@ -142,7 +142,9 @@ No GVL. No new concurrency API. The existing ones become lightweight:
   terminal (`read`, `gets`, `write`, `IO.select`, `accept`, `connect`, `wait_readable`) or a
   child process (`Process.wait(pid)`) is parked, also inside a `Fiber`, and woken by kqueue
   (macOS and the BSDs) or epoll (Linux) when the fd is ready: a core with nothing to run waits
-  in the event loop itself, so a wake costs one OS wake-up. Closing an IO another thread waits
+  in the event loop itself, so a wake costs one OS wake-up. Name resolution (`getaddrinfo`,
+  `TCPSocket.new`, `Socket.tcp` with a host name) runs on a helper OS thread while the thread
+  that asked is parked, and `resolv_timeout:` ends that wait too. Closing an IO another thread waits
   on raises `IOError` ("stream closed in another thread") in it; `Thread#raise`/`kill` and
   timeouts end the wait; a forked child gets its own event loop. Sockets and pipes are
   non-blocking at the OS level, as in CRuby. `KENNY_NO_POLLER=1` turns the event loop off
