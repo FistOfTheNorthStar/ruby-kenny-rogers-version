@@ -3,10 +3,13 @@
 //! sendto(2)/recvfrom(2) and friends on plain file descriptors that the Ruby layer wraps in
 //! IO objects, and socket addresses as CRuby passes them around: the bytes of a
 //! `struct sockaddr_*` in a binary String. A thread waiting to connect, accept, send or
-//! receive parks until the fd is ready (docs/LANGUAGE.md rule 4).
+//! receive parks until the fd is ready, and one resolving a host name parks while a helper
+//! OS thread runs getaddrinfo(3) (docs/LANGUAGE.md rule 4).
 
 use crate::core::*;
 use std::ffi::{CStr, CString};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 fn s_of(v: V) -> Option<String> {
     if v == QNIL {
@@ -32,6 +35,17 @@ fn int_of(v: V) -> Result<i32, V> {
         return Ok(0);
     }
     Err(type_error(&format!("no implicit conversion of {} into Integer", class_name(real_class(v)))))
+}
+
+/// A timeout in seconds (nil, or no argument: none).
+fn timeout_of(v: Option<V>) -> Result<Option<Duration>, V> {
+    match v.filter(|v| *v != QNIL) {
+        None => Ok(None),
+        Some(v) => match crate::fmt::num_to_f(v) {
+            Some(s) => Ok(timeout_secs(s)),
+            None => Err(type_error(&format!("can't convert {} into time interval", class_name(real_class(v))))),
+        },
+    }
 }
 
 fn bytes_of(v: V) -> Result<Vec<u8>, V> {
@@ -70,21 +84,118 @@ struct Ai {
     canonname: Option<String>,
 }
 
-/// getaddrinfo(3)
-fn resolve(host: Option<&str>, port: Option<&str>, family: i32, socktype: i32, protocol: i32, flags: i32) -> Result<Vec<Ai>, V> {
+/// getaddrinfo(3): a host name is looked up on a helper OS thread while this thread parks
+/// (its core's other threads run, a collection doesn't wait for it, `Thread#raise`/`kill` and
+/// `timeout` end the wait); no host, a numeric one or AI_NUMERICHOST, here.
+/// Err: what the native returns, UNDEF with the exception pending, or nil after `timeout`.
+fn resolve(host: Option<&str>, port: Option<&str>, family: i32, socktype: i32, protocol: i32, flags: i32, timeout: Option<Duration>) -> Result<Vec<Ai>, V> {
     let h = host.map(|h| CString::new(h).unwrap_or_default());
     let p = port.map(|p| CString::new(p).unwrap_or_default());
+    let q = Query { host: h, port: p, family, socktype, protocol, flags };
+    let numeric = host.is_none_or(|h| h.parse::<std::net::IpAddr>().is_ok()) || flags & libc::AI_NUMERICHOST != 0;
+    let r = if numeric { lookup(&q) } else { resolve_parked(q, timeout)? };
+    r.map_err(resolution_error)
+}
+
+/// One getaddrinfo(3) call's arguments: plain data, so a helper thread can own them.
+struct Query {
+    host: Option<CString>,
+    port: Option<CString>,
+    family: i32,
+    socktype: i32,
+    protocol: i32,
+    flags: i32,
+}
+
+/// What a helper thread leaves for the thread waiting on it (which may have stopped waiting:
+/// the last `Arc` frees it).
+type Slot = Arc<(Mutex<Option<Result<Vec<Ai>, i32>>>, Condvar)>;
+
+/// `lookup(q)` on a new helper thread while this thread parks. Err: interrupted (UNDEF) or
+/// timed out (nil).
+fn resolve_parked(q: Query, timeout: Option<Duration>) -> Result<Result<Vec<Ai>, i32>, V> {
+    let deadline = timeout.map(|t| Instant::now() + t);
+    let delay = std::env::var_os("KENNY_TEST_RESOLVE_DELAY_MS").and_then(|v| v.to_str()?.parse::<u64>().ok()).filter(|&ms| ms > 0);
+    let park = crate::thread::active();
+    if park && !crate::mt::multi() {
+        // (the helper's wake takes the scheduler's lock, which is only a real lock once
+        // several OS threads may run Ruby code: make it one)
+        crate::mt::set_multi();
+    }
+    let slot: Slot = Arc::default();
+    let key = crate::poller::next_key();
+    let theirs = slot.clone();
+    let retry = Query { host: q.host.clone(), port: q.port.clone(), ..q };
+    let spawned = std::thread::Builder::new().name("kenny-resolver".into()).spawn(move || {
+        if let Some(ms) = delay {
+            std::thread::sleep(Duration::from_millis(ms));
+        }
+        let r = lookup(&q);
+        *theirs.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+        theirs.1.notify_all();
+        if park {
+            crate::thread::wake_io(key);
+        }
+    });
+    if spawned.is_err() {
+        return Ok(crate::gc::blocking(|| lookup(&retry)));
+    }
+    let take = || slot.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+    while park {
+        if let Some(r) = take() {
+            return Ok(r);
+        }
+        let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+        if left.is_some_and(|l| l.is_zero()) {
+            return Err(QNIL);
+        }
+        let w = crate::thread::wait_io(key, left, || {
+            // (it may have finished before this thread counted as blocked)
+            if slot.0.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+                crate::thread::wake_io(key);
+            }
+            true
+        });
+        match w {
+            crate::thread::IoWake::Interrupted => return Err(UNDEF),
+            crate::thread::IoWake::Unsupported => break,
+            _ => {}
+        }
+    }
+    // (can't park here: wait on the slot, counted as stopped for the GC)
+    let r = crate::gc::blocking(|| {
+        let mut g = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+        while g.is_none() {
+            g = match deadline {
+                None => slot.1.wait(g).unwrap_or_else(|e| e.into_inner()),
+                Some(d) => {
+                    let left = d.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    slot.1.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0
+                }
+            };
+        }
+        g.take()
+    });
+    r.ok_or(QNIL)
+}
+
+/// getaddrinfo(3), its results copied out; Err(its error code). Touches no Ruby object.
+fn lookup(q: &Query) -> Result<Vec<Ai>, i32> {
+    let (h, p) = (&q.host, &q.port);
     let mut hints: libc::addrinfo = unsafe { std::mem::zeroed() };
-    hints.ai_family = family;
-    hints.ai_socktype = socktype;
-    hints.ai_protocol = protocol;
-    hints.ai_flags = flags;
+    hints.ai_family = q.family;
+    hints.ai_socktype = q.socktype;
+    hints.ai_protocol = q.protocol;
+    hints.ai_flags = q.flags;
     let mut res: *mut libc::addrinfo = std::ptr::null_mut();
     let rc = unsafe {
         libc::getaddrinfo(h.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()), p.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()), &hints, &mut res)
     };
     if rc != 0 {
-        return Err(resolution_error(rc));
+        return Err(rc);
     }
     let mut out = Vec::new();
     let mut ai = res;
@@ -395,13 +506,15 @@ fn init_socket() {
         let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         str_new(buf[..n].to_vec())
     });
-    // getaddrinfo(host, port, family, socktype, protocol, flags)
+    // getaddrinfo(host, port, family, socktype, protocol, flags, timeout)
     //   -> [[family_name, port, ip, ip, family, socktype, protocol, sockaddr, canonname], ...]
-    defs(k, "getaddrinfo", 2, 6, |_, a, _| {
+    //   (nil when timeout seconds passed first)
+    defs(k, "getaddrinfo", 2, 7, |_, a, _| {
         let host = s_of(a[0]);
         let port = s_of(a[1]);
         let num = |i: usize| a.get(i).filter(|v| is_fix(**v)).map(|v| fix(*v) as i32).unwrap_or(0);
-        let v = okv!(resolve(host.as_deref(), port.as_deref(), num(2), num(3), num(4), num(5)));
+        let timeout = okv!(timeout_of(a.get(6).copied()));
+        let v = okv!(resolve(host.as_deref(), port.as_deref(), num(2), num(3), num(4), num(5), timeout));
         ary_new(
             v.into_iter()
                 .map(|ai| {
@@ -421,11 +534,13 @@ fn init_socket() {
                 .collect(),
         )
     });
-    // tcp_connect(host, port) -> fd
-    defs(k, "tcp_connect", 2, 2, |_, a, _| {
+    // tcp_connect(host, port, resolv_timeout) -> fd (nil when resolv_timeout seconds passed
+    // before the name was resolved)
+    defs(k, "tcp_connect", 2, 3, |_, a, _| {
         let host = s_of(a[0]).unwrap_or_else(|| "localhost".into());
         let port = s_of(a[1]);
-        let addrs = okv!(resolve(Some(&host), port.as_deref(), libc::AF_UNSPEC, libc::SOCK_STREAM, 0, 0));
+        let timeout = okv!(timeout_of(a.get(2).copied()));
+        let addrs = okv!(resolve(Some(&host), port.as_deref(), libc::AF_UNSPEC, libc::SOCK_STREAM, 0, 0, timeout));
         let mut last = libc::ECONNREFUSED;
         for ai in addrs {
             let fd = unsafe { libc::socket(ai.family, libc::SOCK_STREAM, 0) };
@@ -453,7 +568,7 @@ fn init_socket() {
         let host = host.filter(|h| !h.is_empty()).unwrap_or_else(|| "0.0.0.0".into());
         let port = s_of(a[1]).unwrap_or_else(|| "0".into());
         let backlog = if is_fix(a[2]) { fix(a[2]) as i32 } else { libc::SOMAXCONN };
-        let addrs = okv!(resolve(Some(&host), Some(&port), libc::AF_UNSPEC, libc::SOCK_STREAM, 0, libc::AI_PASSIVE));
+        let addrs = okv!(resolve(Some(&host), Some(&port), libc::AF_UNSPEC, libc::SOCK_STREAM, 0, libc::AI_PASSIVE, None));
         let mut last = libc::EADDRNOTAVAIL;
         for ai in addrs {
             let fd = unsafe { libc::socket(ai.family, libc::SOCK_STREAM, 0) };
@@ -753,7 +868,7 @@ fn init_socket() {
                 sin.sin_len = std::mem::size_of::<libc::sockaddr_in>() as u8;
             }
             sin.sin_addr.s_addr = (fix(a[1]) as u32).to_be();
-            let p = okv!(resolve(Some("0.0.0.0"), port.as_deref(), libc::AF_INET, 0, 0, libc::AI_NUMERICHOST));
+            let p = okv!(resolve(Some("0.0.0.0"), port.as_deref(), libc::AF_INET, 0, 0, libc::AI_NUMERICHOST, None));
             sin.sin_port = p.first().map(|ai| sockaddr_parts(&ai.ss).1.to_be()).unwrap_or(0);
             return bin(unsafe { std::slice::from_raw_parts(&sin as *const _ as *const u8, std::mem::size_of::<libc::sockaddr_in>()) });
         }
@@ -762,7 +877,7 @@ fn init_socket() {
             "<broadcast>" => "255.255.255.255".to_string(),
             _ => h,
         });
-        let v = okv!(resolve(host.as_deref(), port.as_deref(), libc::AF_UNSPEC, 0, 0, 0));
+        let v = okv!(resolve(host.as_deref(), port.as_deref(), libc::AF_UNSPEC, 0, 0, 0, None));
         match v.first() {
             Some(ai) => sa_bytes(&ai.ss, ai.len),
             None => resolution_error(libc::EAI_NONAME),
