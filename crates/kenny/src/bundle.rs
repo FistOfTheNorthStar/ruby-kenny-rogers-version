@@ -1,6 +1,6 @@
 //! Bundler projects: when the entry file has a `Gemfile.lock` next to it (or in a parent
 //! directory), `kenny build` resolves the locked gems itself — from the lock file and the
-//! installed gem directories (BUNDLE_PATH, GEM_HOME / GEM_PATH, the system Ruby's `Gem.path`, ~/.gem, rvm,
+//! installed gem directories (BUNDLE_PATH, GEM_HOME / GEM_PATH, the system Ruby's `Gem.path`, ~/.gem, rvm, rv,
 //! rbenv) — so no `-I` flags are needed. The Gemfile's groups, `require:` options and
 //! platforms are captured into a generated `kenny/bundle.rb`, which Kenny's `bundler` overlay
 //! (lib/kenny/bundler.rb) uses for `require "bundler/setup"` and `Bundler.require(*groups)`.
@@ -420,7 +420,7 @@ fn gem_dirs() -> Vec<PathBuf> {
         }
     }
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        for pat in [".gem/ruby", ".rvm/gems", ".local/share/gem/ruby"] {
+        for pat in [".gem/ruby", ".rvm/gems", ".local/share/gem/ruby", ".local/share/rv/gems/ruby"] {
             if let Ok(rd) = std::fs::read_dir(home.join(pat)) {
                 let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
                 v.sort();
