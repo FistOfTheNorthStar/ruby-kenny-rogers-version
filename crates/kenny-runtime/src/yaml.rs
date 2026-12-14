@@ -2838,6 +2838,10 @@ fn init_psych() {
         }
     };
     defs(p, "__kn_load", 2, 2, |_, a, _| kn_load(a[0], a[1]));
+    // (audited: the Loader pins every value it makes in an RVec, anchors included, and walks
+    // Hashes through rooted `pairs`; the parsed nodes are Rust data. See stackmap.rs
+    // `audited_natives`)
+    gc_transparent(singleton_class(p as V), &["__kn_load"]);
     defs(p, "__kn_dump", 2, 2, |_, a, _| kn_dump(a[0], a[1]));
     defs(p, "__kn_emit", 2, 2, |_, a, _| kn_emit(a[0], a[1]));
     defs(p, "__kn_events", 2, 2, |_, a, _| kn_events(a[0], a[1]));

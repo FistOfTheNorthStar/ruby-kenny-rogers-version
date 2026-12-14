@@ -853,7 +853,8 @@ pub fn require_via_load_path(name: &str) -> Option<V> {
         return None;
     }
     let lp = rt().gvars.get(&sym("$LOAD_PATH")).copied().filter(|v| is_ary(*v))?;
-    let dirs: Vec<V> = rary(lp).v.to_vec();
+    // (rooted: an entry's `to_path` runs Ruby code, and the entries after it are read later)
+    let dirs = crate::gc::Rooted::of(rary(lp).v.to_vec());
     let file = if name.ends_with(".rb") { name.to_string() } else { format!("{name}.rb") };
     let jit = LOAD_HOOK.get().is_some();
     for d in dirs {

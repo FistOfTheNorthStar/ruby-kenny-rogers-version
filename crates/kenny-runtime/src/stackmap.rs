@@ -374,6 +374,40 @@ pub fn audited_natives() {
         gc_transparent(n, &["to_int"]);
     }
     gc_transparent(crate::core::singleton_class(c.time as crate::core::V), &["new", "utc", "gm", "local", "mktime"]);
+    // the ones on the stack of collections that skipped compaction in the gem smoke tests,
+    // the server tests and the benchmarks (also with every collection a major one).
+    // require keeps the name as a Rust String and runs the file (compiled, from disk through
+    // the JIT, or a runtime feature's init, which runs no Ruby code); its $LOAD_PATH walk is a
+    // rooted snapshot. load and __kenny_require_relative (a computed require_relative) also
+    // keep only Strings across the file's run or the `to_path`/`require` they send
+    gc_transparent(c.kernel, &["require", "load", "__kenny_require_relative"]);
+    // (eval keeps the source as a Rust copy and the caller's locals in an Array on its stack;
+    // instance_eval's block, as instance_exec, holds the object and its singleton class only)
+    gc_transparent(c.kernel, &["eval", "instance_eval"]);
+    // (`==` sent to the receiver with the argument, both in locals)
+    gc_transparent(c.kernel, &["==="]);
+    // (classes and modules don't move: these hold them, the block, and Rust Strings for
+    // const_get's path and autoload's file; module_function re-reads its arguments after
+    // `private`; class_eval's string goes through eval)
+    gc_transparent(c.module, &["module_function", "class_exec", "module_exec", "class_eval", "module_eval", "const_get", "include", "autoload"]);
+    gc_transparent(crate::core::singleton_class(c.class as crate::core::V), &["new"]);
+    // (each_line and scan root the strings they made in an RVec before the first block call;
+    // scan's subject is a Rust copy of the bytes)
+    gc_transparent(c.string, &["each_line", "scan"]);
+    // (partition: a rooted snapshot and two RVecs; grep: the elements and the result in RVecs,
+    // the pattern in a local)
+    gc_transparent(c.array, &["partition", "grep", "grep_v"]);
+    // (a loop counter: the receiver and the block stay in locals)
+    gc_transparent(c.integer, &["times"]);
+    // foreach reads lines from a Rust IoState; open holds the new IO in a local until it closes
+    // it; Dir's keep the path and the entry names as bytes
+    if let Some(io) = named("IO") {
+        let io = crate::core::singleton_class(io as crate::core::V);
+        gc_transparent(io, &["foreach", "open"]);
+    }
+    if let Some(dir) = named("Dir") {
+        gc_transparent(crate::core::singleton_class(dir as crate::core::V), &["foreach", "each_child", "chdir"]);
+    }
     // (and the copies of these that boot made before this ran; later ones are marked as made)
     crate::core::mark_transparent_copies();
 }

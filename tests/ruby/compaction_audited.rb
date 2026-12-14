@@ -151,4 +151,111 @@ class Year < Numeric
 end
 check("Time.utc (Numeric#to_int)") { |gc| [Time.utc(Year.new(gc), "mar" + "", "1" * 2, 2, 3, 4).to_a.first(6), Time.new(Year.new(gc), 3, 1, 0, 0, 0, "+09:00").utc_offset] }
 
+require "yaml"
+require "tmpdir"
+require "fileutils"
+class LoadDir
+  def initialize(d, gc) = (@d, @gc = d, gc)
+  def to_path = (@gc.(); @d)
+end
+check("Kernel#require ($LOAD_PATH entry with to_path)") do |gc|
+  lp = $LOAD_PATH.dup
+  dirs = Array.new(40) { |i| junk; "/kenny-audit-none/#{i}" }
+  $LOAD_PATH.unshift(LoadDir.new("/kenny-audit-none/d", gc), *dirs)
+  begin
+    require "kenny_audit_missing"
+  rescue LoadError => e
+    [e.message, dirs.last, $LOAD_PATH.size - lp.size]
+  ensure
+    $LOAD_PATH.replace(lp)
+  end
+end
+class Pt
+  class << self
+    attr_accessor :gc
+  end
+  attr_reader :x, :y
+  def init_with(c) = (Pt.gc.(); @x, @y = c["x"], c["y"])
+end
+check("Psych.__kn_load (YAML.unsafe_load, init_with)") do |gc|
+  Pt.gc = gc
+  doc = YAML.unsafe_load("- !ruby/object:Pt\n  x: &s one\n  y: [two, *s]\n- !ruby/object:Pt\n  x: three\n  y: {k: four}\n- *s\n- tail\n")
+  doc.map { |o| o.is_a?(Pt) ? [o.x, o.y] : o }
+end
+check("String#each_line") { |gc| out = []; ("ab\ncd\n" * 3 + "ef").each_line { |l| gc.(); out << l.chomp + "!" }; out }
+check("String#scan") { |gc| out = []; "a1b22c333".scan(/\d+/) { |d| gc.(); out << d * 2 }; "xaxbxa".scan("xa") { |m| gc.(); out << m + "?" }; out }
+check("Array#partition") { |gc| mk.().partition { |x| gc.(); x.size > 5 } }
+check("Array#grep/grep_v") { |gc| p = Object.new; p.define_singleton_method(:===) { |x| gc.(); x.include?("a") }; [mk.().grep(p) { |x| gc.(); x.upcase }, mk.().grep_v(p)] }
+check("Kernel#===") { |gc| o = Object.new; o.define_singleton_method(:==) { |x| gc.(); x == "k" * 2 }; [o === "kk", o === "q"] }
+check("Integer#times") { |gc| out = []; 3.public_send(:times) { |i| gc.(); out << "t#{i}" * 2 }; out }
+check("Module#module_function") { |gc| m = Module.new { def mf_a = "a" * 2; def mf_b = "b" }; r = m.send(:module_function, :mf_a, :mf_b); gc.(); [r, m.mf_a, m.mf_b] }
+check("Module#class_exec/module_exec") { |gc| k = Class.new; r = k.class_exec("x" * 2) { |x| gc.(); def ce = "ce"; x + "!" }; [r, k.new.ce] }
+check("Module#class_eval/module_eval") do |gc|
+  $audit_gc = gc
+  k = Class.new
+  k.class_eval { gc.(); def ev_a = "a" * 2 }
+  k.class_eval("$audit_gc.(); def ev_b = 'b' * 2")
+  [k.new.ev_a, k.new.ev_b]
+end
+check("Module#const_get") do |gc|
+  cm = Module.new { define_method(:const_missing) { |n| gc.(); "<#{n}>" } }
+  m = Module.new { extend cm }
+  m.const_set(:Inner, Module.new.tap { |i| i.extend(cm) })
+  [m.const_get(:Zork), m.const_get("Inner::Zork2")]
+end
+check("Module#include") do |gc|
+  $audit_gc = gc
+  m = Module.new { def inc = "inc" * 2 }
+  def m.included(base) = ($audit_gc.(); super)
+  k = Class.new { include m }
+  [k.include?(m), k.new.inc]
+end
+check("Module#autoload") { |gc| m = Module.new; m.autoload(:Zed, "/kenny-audit-none/zed"); gc.(); m.autoload?(:Zed) }
+check("Class.new") do |gc|
+  $audit_gc = gc
+  base = Class.new { def self.inherited(k) = ($audit_gc.(); super) }
+  k = Class.new(base) { gc.(); def cn = "cn" * 2 }
+  [k.new.cn, k.superclass == base]
+end
+check("Kernel#instance_eval") do |gc|
+  $audit_gc = gc
+  o = Object.new
+  o.instance_eval { gc.(); @v = "i" * 2 }
+  o.instance_eval("$audit_gc.(); @w = 'j' * 2")
+  [o.instance_variable_get(:@v), o.instance_variable_get(:@w)]
+end
+check("Kernel#eval") { |gc| $audit_gc = gc; x = "lo" * 2; [eval("$audit_gc.(); 'e' * 2"), eval("$audit_gc.(); x + '!'")] }
+check("Kernel#__kenny_require_relative (require_relative of a computed path)") do |gc|
+  o = Object.new
+  o.define_singleton_method(:to_path) { gc.(); "kenny_audit_none" }
+  begin
+    require_relative(o)
+  rescue LoadError => e
+    e.message.end_with?("kenny_audit_none")
+  end
+end
+check("Kernel#load") do |gc|
+  $audit_gc = gc
+  path = File.join(Dir.tmpdir, "kenny_audit_load_#{$$}.rb")
+  File.write(path, "$audit_gc.()\n$audit_loaded = 'l' * 2\n")
+  load(path)
+  File.delete(path)
+  $audit_loaded
+end
+check("IO.foreach") { |gc| out = []; IO.foreach(__FILE__, chomp: true) { |l| gc.(); out << l; break if out.size == 2 }; out }
+check("IO.open") do |gc|
+  path = File.join(Dir.tmpdir, "kenny_audit_open_#{$$}.txt")
+  r = IO.open(IO.sysopen(path, "w"), "w") { |io| gc.(); io.write("o" * 2); "w" }
+  s = File.read(path)
+  File.delete(path)
+  [r, s]
+end
+$audit_dir = Dir.mktmpdir("kenny_audit")
+File.write(File.join($audit_dir, "fa"), "")
+File.write(File.join($audit_dir, "fb"), "")
+check("Dir.foreach") { |gc| out = []; Dir.foreach($audit_dir) { |n| gc.(); out << n * 2 }; out.sort }
+check("Dir.each_child") { |gc| out = []; Dir.each_child($audit_dir) { |n| gc.(); out << n + "!" }; out.sort }
+check("Dir.chdir") { |gc| Dir.chdir($audit_dir) { |p| gc.(); [p == $audit_dir, File.exist?("fa"), "c" * 2] } }
+FileUtils.remove_entry($audit_dir)
+
 $ok.each { |name, done, r| puts "#{name}: #{done} #{r.inspect}" }
