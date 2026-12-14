@@ -96,9 +96,18 @@ loaded after `setup`, as in CRuby. The differences:
   1.9.0 gem replaces the standard library's (Ruby 3.4 ships 1.5.x, so `Prism::VERSION` is newer
   than under CRuby); otherwise `kenny build` warns and `require "prism"` raises LoadError.
   Ripper is `Prism::Translation::Ripper` sending Ripper's parser events (and `Prism.lex_compat`
-  giving `Ripper.lex` its tokens): `Ripper.sexp`, `Ripper.lex` and subclasses work, but the lexer
-  state of some tokens (spaces, heredoc ends) differs from CRuby's, and `Ripper#state` and
-  `#token` are nil. Ripper's Prism backend is compiled in only when code outside Ripper's own
+  giving `Ripper.lex` its tokens, with the lexer states of spaces, comments and heredoc ends
+  corrected to CRuby's): `Ripper.sexp`, `Ripper.lex` and subclasses work, and in a scanner event
+  `Ripper#state` and `#token` are the state and text `Ripper.lex` gives the token at that
+  position (nil outside scanner events, also in parser events). `Ripper#parse` dispatches fewer
+  scanner events than CRuby: no `on_sp`, `on_nl`, `on_ignored_nl`, `on_tstring_beg`/`_end`,
+  `on_comma`, `on_lparen`, `on_kw "def"` and the like, and the comments come first, without
+  their newline. In heredocs `#token` is `Ripper.lex`'s text too: a heredoc's end with its
+  newline, and at the start of a `<<~` body line only the indentation (`on_ignored_sp`). Lexer
+  states are checked against CRuby for a test corpus; where CRuby's parser changes the state
+  between two tokens (after a method definition's name or parameters, an `alias` name, pattern
+  matching's `in` ...), a space or comment there can get another state. Ripper's Prism backend
+  is compiled in only when code outside Ripper's own
   files evaluates the constant `Ripper` other than for its data (`Ripper::EVENTS`, `EXPR_*`,
   `Ripper.lex_state_name` ...): `Ripper.sexp`, `Ripper.lex`, `Ripper.new`, a subclass,
   `Ripper::Lexer` and so on. So `require "ripper"` alone costs nothing, and parsing reached only

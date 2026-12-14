@@ -454,9 +454,13 @@ gem's Ruby library, whose version must be libprism's (1.9.0): `kenny build` uses
 Gemfile.lock's prism, else an installed prism 1.9.0 gem in place of the standard library's
 (Ruby 3.4 ships 1.5), and otherwise `require "prism"` raises LoadError (with a build
 warning). Ripper runs on Prism (`Prism::Translation::Ripper` sends Ripper's parser events,
-`Prism.lex_compat` gives `Ripper.lex` its tokens), so `Ripper.sexp`, `Ripper.lex` and
-Ripper subclasses work; lexer states of some tokens (spaces, heredoc ends) can differ from
-CRuby's, and `Ripper#state`/`#token` are nil.
+`Prism.lex_compat` gives `Ripper.lex` its tokens, with CRuby's lexer states), so
+`Ripper.sexp`, `Ripper.lex` and Ripper subclasses work, and `Ripper#state`/`#token` give a
+scanner event's lexer state and text as `Ripper.lex` has them. `Ripper#parse` dispatches fewer
+scanner events than CRuby (no `on_sp`, `on_nl`, `on_comma` ..., comments first and without
+their newline). Lexer states are checked against CRuby for a test corpus; where CRuby's parser
+changes the state between tokens (after a method definition's name or parameters, an `alias`
+name, pattern matching's `in` ...), a space or comment can still get another state.
 </details>
 
 ### 🚧 Not yet
