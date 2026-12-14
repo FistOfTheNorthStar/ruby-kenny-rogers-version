@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{builtin::Builtin, Fs, Logger, StdFs, StdLogger};
+use crate::{builtin::Builtin, Fs, Importer, Logger, StdFs, StdLogger};
 
 /// Configuration for Sass compilation
 ///
@@ -20,6 +20,7 @@ pub struct Options<'a> {
     pub(crate) quiet: bool,
     pub(crate) input_syntax: Option<InputSyntax>,
     pub(crate) custom_fns: HashMap<String, Builtin>,
+    pub(crate) importer: Option<&'a dyn Importer>,
 }
 
 impl Default for Options<'_> {
@@ -35,6 +36,7 @@ impl Default for Options<'_> {
             quiet: false,
             input_syntax: None,
             custom_fns: HashMap::new(),
+            importer: None,
         }
     }
 }
@@ -174,6 +176,14 @@ impl<'a> Options<'a> {
     #[cfg_attr(doc_cfg, doc(cfg(feature = "custom-builtin-fns")))]
     pub fn add_custom_fn<S: Into<String>>(mut self, name: S, func: Builtin) -> Self {
         self.custom_fns.insert(name.into(), func);
+        self
+    }
+
+    /// An [`Importer`] asked for each Sass `@import` before grass looks it up.
+    #[must_use]
+    #[inline]
+    pub fn importer(mut self, importer: &'a dyn Importer) -> Self {
+        self.importer = Some(importer);
         self
     }
 

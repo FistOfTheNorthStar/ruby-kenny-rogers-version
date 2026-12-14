@@ -1,0 +1,62 @@
+== inline source, no filename
+css: .inline { a: 1; }
+imports("inline", "stdin")
+== inline source, a filename
+css: .inline { a: 1; }
+imports("inline", "main.scss")
+== a path only
+css: .real { r: 1; }
+imports("byPath", "main.scss")
+== an array
+css: .one { b: 1; } .real { r: 1; } .two { b: 2; } .after { z: 1; }
+imports("list", "main.scss")
+== an empty array
+css: .after { z: 1; }
+imports("none", "main.scss")
+== nil (a file of that name is on the load path)
+css: .after { z: 1; }
+imports("declined", "main.scss")
+== nested in an inline source
+css: .inner { c: 2; } .outer { c: 1; }
+imports("outer", "main.scss")
+imports("inner", "nested/outer.scss")
+== nested in a file the importer named
+css: .inline { a: 1; } .with-import { w: 1; }
+imports("withImport", "main.scss")
+imports("inline", "lp/_with_import.scss")
+== two in one rule, one twice
+css: .inline { a: 1; } .real { r: 1; } .inline { a: 1; }
+imports("inline", "main.scss")
+imports("byPath", "main.scss")
+imports("inline", "main.scss")
+== inside a rule
+css: .wrap .inline { a: 1; }
+imports("inline", "main.scss")
+== an inline source named .sass is SCSS
+css: .named { d: 1; }
+imports("named_sass", "main.scss")
+== url() is not asked
+css: @import url(foo.css); .inline { a: 1; }
+imports("inline", "main.scss")
+== an exception in imports
+raised ArgumentError: boom from importer
+imports("boom", "main.scss")
+== an exception in a nested import
+raised ArgumentError: boom from importer
+imports("nestedBoom", "main.scss")
+imports("boom", "nested_boom.scss")
+== a path that isn't there
+raised SassC::SyntaxError
+imports("missing", "main.scss")
+== source map
+css: .inline { a: 1; } .real { r: 1; } .mapped { e: 1; } .m { a: 1; }
+imports("inline", "main.scss")
+imports("byPath", "main.scss")
+imports("mapped", "main.scss")
+sources: ["main.scss", "inline.scss", "lp/_real.scss", "mapped.scss"]
+sourcesContent: ["@import 'inline';\n@import 'byPath';\n@import 'mapped';\n.m { a: 1; }\n", ".inline { a: 1; }", ".real { r: 1; }\n", ".mapped { e: 1; }"]
+== source map, no filename
+css: .inner { c: 2; } .outer { c: 1; }
+imports("outer", "stdin")
+imports("inner", "nested/outer.scss")
+sources: ["stdin", "nested/outer.scss", "deep/inner.scss"]

@@ -393,7 +393,9 @@ without a Gemfile so are the gems that Ruby bundles in place of former stdlib pa
 The `sassc` gem's API runs on a native Sass
 compiler ([grass](https://github.com/connorskees/grass)), with Sass functions such as
 `asset-path` calling back into Ruby and sassc-rails' imports (`.scss.erb` files, and globs
-such as `@import "dir/*"`). It writes source maps as sassc's options ask
+such as `@import "dir/*"`). A custom `SassC::Importer`'s `imports(path, parent_path)` is asked
+for each Sass `@import`, as libsass does: what it returns is imported, and `nil` or `[]`
+imports nothing. It writes source maps as sassc's options ask
 (`source_map_file`, `source_map_embed`, `source_map_contents`, `omit_source_map_url`): each
 rule, declaration and value maps to where it was written (grass is vendored with this added,
 [vendor/grass_compiler/KENNY.md](vendor/grass_compiler/KENNY.md)). ExecJS runs on an embedded JavaScript engine
@@ -459,8 +461,9 @@ CRuby's, and `Ripper#state`/`#token` are nil.
 
 ### 🚧 Not yet
 
-- `imports` of a custom `SassC::Importer` other than sassc-rails': imports are resolved by
-  the Sass compiler on the load paths.
+- A custom `SassC::Importer`: plain CSS imports (`@import "x.css"`, `"http://…"`, or with a
+  media query) aren't passed to its `imports` as libsass does, and `Engine#dependencies`
+  doesn't list the stylesheets it returns as `source`.
 - Compacting while requests run is partial: a major collection moves objects only when no
   thread is inside a native method that isn't audited (`KENNY_GC_COMPACT_STATS=2` names
   them). In the blog example under load that is every major so far: on macOS 102 of 102 on

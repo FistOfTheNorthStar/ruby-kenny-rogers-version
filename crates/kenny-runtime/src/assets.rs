@@ -2,7 +2,7 @@
 //!
 //! - `Kenny::Sass.render`: Sass/SCSS through `grass` (a Sass compiler in Rust), behind the
 //!   sassc gem's Ruby API (lib/kenny/sassc.rb). Custom functions (sprockets' `asset-path`,
-//!   `image-url`, ...) call back into Ruby.
+//!   `image-url`, ...) and a custom `SassC::Importer`'s `imports` call back into Ruby.
 //! - `Kenny::JS`: a QuickJS engine per context, behind an ExecJS runtime
 //!   (lib/kenny/execjs.rb), so ExecJS users such as uglifier and terser run in-process.
 //!
@@ -40,7 +40,7 @@ pub extern "C" fn Init_kenny_assets() {
     let kenny = kenny_module();
     let sass = new_module("Kenny::Sass");
     const_set(kenny, sym("Sass"), sass as V);
-    defs(sass, "render", 9, 9, sass_render);
+    defs(sass, "render", 10, 10, sass_render);
     let js = new_module("Kenny::JS");
     const_set(kenny, sym("JS"), js as V);
     defs(js, "context", 0, 0, |_, _, _| js_context());
@@ -53,7 +53,8 @@ pub extern "C" fn Init_kenny_assets() {
 /// is recorded (the stylesheet's dependencies).
 ///
 /// With `importer` (sassc-rails' importer is in use, lib/kenny/sassc.rb) it also shows grass
-/// files that aren't there, for what that importer accepts beyond Sass's own imports:
+/// files that aren't there, for what that importer accepts beyond Sass's own imports (another
+/// `SassC::Importer` is a `SassImporter` instead, and `importer` is nil):
 /// - `x.scss` / `x.sass` / `x.css` where only `x.scss.erb` / `x.sass.erb` / `x.css.erb` exists:
 ///   the ERB's result (`importer.call("erb", path, nil, nil)`);
 /// - `x.scss` / `x.sass` where only `x.css.scss` / `x.css.sass` exists: that file;
@@ -173,6 +174,55 @@ impl grass::Fs for SassFs {
                 self.call_importer(&[str_from("glob"), str_from(&base.to_string_lossy()), str_from(glob), ary_new(skip)])
             }
         }
+    }
+}
+
+/// A custom `SassC::Importer` (not sassc-rails', lib/kenny/sassc.rb): grass asks it for each Sass
+/// `@import`, and `callback.call(url, parent_path)` returns `[[path, source or nil], ...]`.
+/// `parent_path` is the importing stylesheet's path, the entry's as given (`entry_name`: the
+/// filename, or `stdin`).
+///
+/// GC: `callback` is also in `sass_render`'s arguments, referenced from its frame until grass
+/// returns (`black_box(a[9])`), and nothing moves while `Kenny::Sass.render` runs (it is entered
+/// through `call_native`). The Strings passed to it are made on the stack right before the call,
+/// and the Array it returns is copied into Rust Strings before anything else calls into Ruby: no
+/// Ruby value is kept on the Rust heap across a call.
+#[derive(Debug)]
+struct SassImporter {
+    callback: V,
+    entry: PathBuf,
+    entry_name: String,
+}
+
+impl grass::Importer for SassImporter {
+    fn import(&self, url: &str, parent: &Path) -> Result<Option<Vec<grass::ImportEntry>>, String> {
+        const FAILED: &str = "error in a custom Sass importer";
+        if SASS_CALLS.with(|c| c.borrow().last().is_some_and(|c| c.pending.is_some())) {
+            return Err(FAILED.to_string());
+        }
+        let parent = if parent == self.entry { str_from(&self.entry_name) } else { str_from(&parent.to_string_lossy()) };
+        let r = send(self.callback, sym("call"), &[str_from(url), parent], QNIL);
+        let pending = std::mem::replace(&mut pst().pending, Throw::None);
+        if !matches!(pending, Throw::None) || r == UNDEF {
+            SASS_CALLS.with(|c| {
+                if let Some(c) = c.borrow_mut().last_mut() {
+                    c.pending = Some(pending);
+                }
+            });
+            return Err(FAILED.to_string());
+        }
+        let mut list = Vec::new();
+        if is_ary(r) {
+            for e in rary(r).v.iter() {
+                if !is_ary(*e) {
+                    continue;
+                }
+                let e = rary(*e);
+                let at = |i: usize| e.v.get(i).copied().unwrap_or(QNIL);
+                list.push(grass::ImportEntry { path: string_of(at(0)), source: is_str(at(1)).then(|| string_of(at(1))) });
+            }
+        }
+        Ok(Some(list))
     }
 }
 
@@ -356,12 +406,13 @@ fn error_value(msg: &str, span: Option<Span>) -> grass::Result<Value> {
     }
 }
 
-/// `Kenny::Sass.render(template, filename, syntax, style, load_paths, functions, callback, importer, source_map)`
+/// `Kenny::Sass.render(template, filename, syntax, style, load_paths, functions, callback, importer, source_map, custom_importer)`
 /// -> `["ok", css, [dependency paths], source map JSON or nil]` or `["error", message, line, file]`.
 /// `functions` is `[[name, [param names]], ...]`; `callback.call(index, [tagged args])` runs one.
 /// `importer` is nil or what gives the ERB and glob imports of sassc-rails their source (see
 /// `SassFs`). `source_map` is nil or `[map file or nil, contents?, embed?, omit url?]`, sassc's
-/// options of those names (see `SourceMapOpts`).
+/// options of those names (see `SourceMapOpts`). `custom_importer` is nil or a custom
+/// `SassC::Importer`'s `imports`, asked for each Sass `@import` (see `SassImporter`).
 fn sass_render(_: V, a: &[V], _: V) -> V {
     let template = if is_str(a[0]) { rstr(a[0]).b.to_vec() } else { Vec::new() };
     let filename = if is_str(a[1]) { Some(string_of(a[1])) } else { None };
@@ -403,6 +454,7 @@ fn sass_render(_: V, a: &[V], _: V) -> V {
         }
     }
     let fs = SassFs { entry: entry.clone(), src: template, read: RefCell::new(Vec::new()), importer: a[7], globbers: RefCell::new(Vec::new()) };
+    let imp = SassImporter { callback: a[9], entry: entry.clone(), entry_name: filename.clone().unwrap_or_else(|| "stdin".to_string()) };
     let mut opts = grass::Options::default()
         .fs(&fs)
         .style(if style == "compressed" { grass::OutputStyle::Compressed } else { grass::OutputStyle::Expanded })
@@ -416,6 +468,9 @@ fn sass_render(_: V, a: &[V], _: V) -> V {
             opts = opts.add_custom_fn(name.clone(), grass::Builtin::new(TRAMPOLINES[i]));
         }
     }
+    if a[9] != QNIL {
+        opts = opts.importer(&imp);
+    }
     let map_opts = SourceMapOpts::from_ruby(a[8]);
     SASS_CALLS.with(|c| c.borrow_mut().push(SassCall { callback, params, pending: None }));
     let result = match &map_opts {
@@ -425,6 +480,7 @@ fn sass_render(_: V, a: &[V], _: V) -> V {
     let call = SASS_CALLS.with(|c| c.borrow_mut().pop());
     std::hint::black_box(callback);
     std::hint::black_box(a[7]);
+    std::hint::black_box(a[9]);
     if let Some(Some(p)) = call.map(|c| c.pending) {
         if !matches!(p, Throw::None) {
             pst().pending = p;
