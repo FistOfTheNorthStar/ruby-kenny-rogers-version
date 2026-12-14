@@ -8,18 +8,18 @@ use super::*;
 use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey, EncodeRsaPrivateKey};
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey, LineEnding};
 use rsa::traits::{PrivateKeyParts, PublicKeyParts};
-use rsa::{BoxedUint, Pkcs1v15Sign, Pss, RsaPrivateKey, RsaPublicKey};
+use rsa::{BoxedUint, Pkcs1v15Sign, Pss, PrivateKey, PublicKey};
 
 static PKEY_ERROR: G<*mut Class> = G::new(std::ptr::null_mut());
 static RSA_ERROR: G<*mut Class> = G::new(std::ptr::null_mut());
 
 #[derive(Clone)]
 pub(super) enum Rsa {
-    Priv(RsaPrivateKey),
-    Pub(RsaPublicKey),
+    Priv(PrivateKey),
+    Pub(PublicKey),
 }
 impl Rsa {
-    fn public(&self) -> &RsaPublicKey {
+    fn public(&self) -> &PublicKey {
         match self {
             Rsa::Priv(k) => k.as_public_key(),
             Rsa::Pub(k) => k,
@@ -91,7 +91,7 @@ fn rsa_of(s: V) -> Result<&'static mut Rsa, V> {
         _ => Err(uninit(s)),
     }
 }
-fn priv_of(s: V) -> Result<&'static RsaPrivateKey, V> {
+fn priv_of(s: V) -> Result<&'static PrivateKey, V> {
     match rsa_of(s)? {
         Rsa::Priv(k) => Ok(k),
         Rsa::Pub(_) => Err(arg_error("private key is needed")),
@@ -159,25 +159,25 @@ enum Loaded {
 fn load(data: &[u8]) -> Loaded {
     if let Some((label, der)) = pem_block(data) {
         let k = match label.as_str() {
-            "RSA PRIVATE KEY" => RsaPrivateKey::from_pkcs1_der(&der).ok().map(Rsa::Priv),
-            "PRIVATE KEY" => RsaPrivateKey::from_pkcs8_der(&der).ok().map(Rsa::Priv),
-            "PUBLIC KEY" => RsaPublicKey::from_public_key_der(&der).ok().map(Rsa::Pub),
-            "RSA PUBLIC KEY" => RsaPublicKey::from_pkcs1_der(&der).ok().map(Rsa::Pub),
+            "RSA PRIVATE KEY" => PrivateKey::from_pkcs1_der(&der).ok().map(Rsa::Priv),
+            "PRIVATE KEY" => PrivateKey::from_pkcs8_der(&der).ok().map(Rsa::Priv),
+            "PUBLIC KEY" => PublicKey::from_public_key_der(&der).ok().map(Rsa::Pub),
+            "RSA PUBLIC KEY" => PublicKey::from_pkcs1_der(&der).ok().map(Rsa::Pub),
             l if l.starts_with("ENCRYPTED ") => return Loaded::Encrypted,
             _ => None,
         };
         return k.map_or(Loaded::NotRsa, Loaded::Key);
     }
-    if let Ok(k) = RsaPrivateKey::from_pkcs1_der(data) {
+    if let Ok(k) = PrivateKey::from_pkcs1_der(data) {
         return Loaded::Key(Rsa::Priv(k));
     }
-    if let Ok(k) = RsaPrivateKey::from_pkcs8_der(data) {
+    if let Ok(k) = PrivateKey::from_pkcs8_der(data) {
         return Loaded::Key(Rsa::Priv(k));
     }
-    if let Ok(k) = RsaPublicKey::from_public_key_der(data) {
+    if let Ok(k) = PublicKey::from_public_key_der(data) {
         return Loaded::Key(Rsa::Pub(k));
     }
-    if let Ok(k) = RsaPublicKey::from_pkcs1_der(data) {
+    if let Ok(k) = PublicKey::from_pkcs1_der(data) {
         return Loaded::Key(Rsa::Pub(k));
     }
     Loaded::NotRsa
@@ -189,13 +189,13 @@ fn uint_bytes(u: &BoxedUint) -> V {
 }
 
 /// The largest PSS salt for this key and digest (OpenSSL's `:max`).
-fn pss_max_salt(k: &RsaPublicKey, alg: Alg) -> usize {
-    let em_len = (k.n().bits() as usize - 1).div_ceil(8);
+fn pss_max_salt(k: &PublicKey, alg: Alg) -> usize {
+    let em_len = (k.n().bit_width() as usize - 1).div_ceil(8);
     em_len.saturating_sub(alg.out_len() + 2)
 }
 
 /// A salt length argument: an Integer, or :digest / :max / :auto (`None` when verifying: detect it).
-fn salt_arg(v: V, k: &RsaPublicKey, alg: Alg, signing: bool) -> Result<Option<usize>, V> {
+fn salt_arg(v: V, k: &PublicKey, alg: Alg, signing: bool) -> Result<Option<usize>, V> {
     if is_sym(v) {
         return match sym_name(sym_id(v)) {
             b"digest" => Ok(Some(alg.out_len())),
@@ -239,7 +239,7 @@ pub(super) fn init_pkey(ossl: *mut Class) -> (*mut Class, *mut Class) {
             return rsa_err("bad e value");
         }
         let e = BoxedUint::from(e as u64);
-        match RsaPrivateKey::new_with_exp(&mut OsRng, bits as usize, e) {
+        match PrivateKey::new_with_exp(&mut OsRng, bits as usize, e) {
             Ok(k) => {
                 set_ctx(s, Ctx::Rsa(Box::new(Rsa::Priv(k))));
                 s
