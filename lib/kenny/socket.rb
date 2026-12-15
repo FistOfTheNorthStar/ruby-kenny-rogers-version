@@ -77,7 +77,7 @@ class BasicSocket < IO
     return __kenny_recvfrom(maxlen, flags, outbuf, false, true)[0] if __kenny_dgram?
     outbuf ? readpartial(maxlen, outbuf) : readpartial(maxlen)
   rescue EOFError
-    ""
+    nil
   end
 
   def recv_nonblock(maxlen, flags = 0, buf = nil, exception: true)
@@ -85,10 +85,9 @@ class BasicSocket < IO
       r = __kenny_recvfrom(maxlen, flags, buf, true, exception)
       return r.is_a?(Symbol) ? r : r[0]
     end
-    r = buf ? read_nonblock(maxlen, buf, exception: exception) : read_nonblock(maxlen, exception: exception)
-    r.nil? ? "" : r
+    buf ? read_nonblock(maxlen, buf, exception: exception) : read_nonblock(maxlen, exception: exception)
   rescue EOFError
-    ""
+    nil
   end
 
   private
@@ -732,7 +731,7 @@ class UNIXSocket < BasicSocket
   def peeraddr = ["AF_UNIX", Socket.unpack_sockaddr_un(getpeername)]
 
   def recvfrom(maxlen, flags = 0)
-    [recv(maxlen, flags), ["AF_UNIX", ""]]
+    (data = recv(maxlen, flags)) && [data, ["AF_UNIX", ""]]
   end
 
   def send_io(_io) = raise(NotImplementedError, "UNIXSocket#send_io is not supported by Kenny's socket library")

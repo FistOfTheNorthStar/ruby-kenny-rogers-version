@@ -1,0 +1,18 @@
+nil
+nil
+nil
+nil
+nil
+nil
+"keep"
+nil
+"keep"
+nil
+"keep"
+["abc", "def", "gh"]
+nil
+["hi", ["AF_UNIX", ""]]
+nil
+:wait_readable
+IO::EAGAINWaitReadable
+"ok"
