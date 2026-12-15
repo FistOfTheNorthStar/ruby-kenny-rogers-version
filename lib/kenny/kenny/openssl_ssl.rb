@@ -9,29 +9,10 @@
 # Certificates are verified as OpenSSL does: the context's X509::Store, verify_depth,
 # verify_callback and (for a client with verify_hostname) the hostname check, called by the
 # engine during the handshake. TLS 1.2 and 1.3 only; the cipher suites are rustls' (AES-GCM,
-# ChaCha20-Poly1305 with ECDHE), so `ciphers=` selects among those.
+# ChaCha20-Poly1305 with ECDHE), so `ciphers=` selects among those. The DH parameters of
+# SSLContext#tmp_dh= (an OpenSSL::PKey::DH, kenny/openssl_dh.rb) are kept, not used.
 
 module OpenSSL
-  module PKey
-    class DH
-      # DH parameters in PEM, as openssl/ssl.rb (its ffdhe2048 group) and SSLContext#tmp_dh=
-      # use them: Kenny's TLS does ECDHE key exchange, so they're kept, not used. DH keys
-      # themselves stay unsupported.
-      def initialize(arg = nil, *)
-        unless arg.is_a?(String) && arg.include?("-----BEGIN DH PARAMETERS-----")
-          raise NotImplementedError, "OpenSSL::PKey::DH keys are not supported by Kenny (RSA keys are)"
-        end
-        @__kn_pem = arg
-      end
-
-      def to_pem = @__kn_pem
-      alias export to_pem
-      alias to_s to_pem
-      def public? = false
-      def private? = false
-    end
-  end
-
   module SSL
     class SSLErrorWaitReadable < SSLError
       include IO::WaitReadable

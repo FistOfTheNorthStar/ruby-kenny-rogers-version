@@ -376,8 +376,9 @@ without a Gemfile so are the gems that Ruby bundles in place of former stdlib pa
 - yaml (Psych API; its tree API, `Psych.parse`, `Psych::Nodes`, `YAMLTree` ..., is psych's
   Ruby code on native parse events and a port of libyaml's emitter)
 - openssl: digests, HMAC, ciphers, RSA, EC (P-256/384/521, secp256k1: ECDSA, ECDH) and
-  Ed25519 keys, ASN1, X509 certificates verified as OpenSSL does, and TLS 1.2/1.3 on rustls
-  under the gem's own `openssl/ssl.rb`, so Net::HTTP does https; no DSA, DH or X25519
+  Ed25519 keys, DH keys on given parameters (`DH PARAMETERS`, `compute_key`, `derive`), ASN1,
+  X509 certificates verified as OpenSSL does, and TLS 1.2/1.3 on rustls under the gem's own
+  `openssl/ssl.rb`, so Net::HTTP does https; no DSA, X25519 or DH parameter generation
 - Marshal (byte-compatible format 4.8)
 - cgi/escape, erb/escape (Rails' `html_escape`), plus `Gem::Version`/`Gem::Requirement`
 - **Nokogiri** (html5ever and quick-xml underneath, its own XPath 1.0 engine, a SAX
@@ -455,9 +456,13 @@ gem's Ruby library, whose version must be libprism's (1.9.0): `kenny build` uses
 Gemfile.lock's prism, else an installed prism 1.9.0 gem in place of the standard library's
 (Ruby 3.4 ships 1.5), and otherwise `require "prism"` raises LoadError (with a build
 warning). Ripper runs on Prism (`Prism::Translation::Ripper` sends Ripper's parser events,
-`Prism.lex_compat` gives `Ripper.lex` its tokens), so `Ripper.sexp`, `Ripper.lex` and
-Ripper subclasses work; lexer states of some tokens (spaces, heredoc ends) can differ from
-CRuby's, and `Ripper#state`/`#token` are nil.
+`Prism.lex_compat` gives `Ripper.lex` its tokens, with CRuby's lexer states), so
+`Ripper.sexp`, `Ripper.lex` and Ripper subclasses work, and `Ripper#state`/`#token` give a
+scanner event's lexer state and text as `Ripper.lex` has them. `Ripper#parse` dispatches fewer
+scanner events than CRuby (no `on_sp`, `on_nl`, `on_comma` ..., comments first and without
+their newline). Lexer states are checked against CRuby for a test corpus; where CRuby's parser
+changes the state between tokens (after a method definition's name or parameters, an `alias`
+name, pattern matching's `in` ...), a space or comment can still get another state.
 </details>
 
 ### 🚧 Not yet
@@ -584,9 +589,9 @@ An uncaught exception and a failed request always print the full backtrace.
 
 ## Roadmap
 
-1. Memory on many cores: serving on 12 takes about 1.7x the memory of one; bring it closer to
+1. Memory on many cores: serving on 12 takes about 1.6x the memory of one; bring it closer to
    one core's without the throughput `KENNY_GC_YOUNG_SCALE=1` gives up. Measured on macOS with
-   the blog (peak RSS after 40,000 requests): 137 MB on 1 core, ~165 on 2, ~203 on 4, 206-225
+   the blog (peak RSS after 40,000 requests): ~139 MB on 1 core, ~165 on 2, ~203 on 4, ~219
    on 12, so most of the gap opens as soon as several cores run. Of the 12-core excess, about
    20 MB is the larger young generation; the rest is the allocators: the system allocator
    holds 55-80 MB for 31-42 MB in use, and mimalloc's heap from before the switch stays ~39 MB
@@ -595,6 +600,12 @@ An uncaught exception and a failed request always print the full backtrace.
    on 12 cores but serves ~5% fewer requests on one. Open: `KENNY_SERVER_THREADS=0` served
    11-12k req/s against ~9.5k for the default on 12 cores at the same memory, with requests
    that never block; check it with slow requests before changing the default
-2. Sass: source maps
-3. Compaction without frame pointers: a runtime built without them scans native frames word by
+   ([#43](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/43))
+2. Compaction without frame pointers: a runtime built without them scans native frames word by
    word and rarely compacts a busy server
+   ([#45](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/45))
+3. OpenSSL: no DSA, DH or X25519 keys
+   ([#51](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/51))
+4. Ripper: lexer states of some tokens (spaces, heredoc ends) can differ from CRuby's, and
+   `Ripper#state`/`#token` are nil
+   ([#52](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/52))

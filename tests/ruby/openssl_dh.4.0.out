@@ -1,0 +1,74 @@
+== DH PARAMETERS in PEM and DER
+DH.new(PEM): [OpenSSL::PKey::DH, true, true, true, true]
+PKey.read(PEM): [OpenSSL::PKey::DH, true, true]
+DH.new(DER): [OpenSSL::PKey::DH, true, true]
+PKey.read(DER): [OpenSSL::PKey::DH, true, true]
+DH.new(object with to_der): true
+to_der: [268, #<Encoding:BINARY (ASCII-8BIT)>]
+p: [OpenSSL::BN, 2048, "FFFFFFFFFFFFFFFFADF85458A2BB4A9A", "FFFFFFFFFFFFFFFF"]
+three INTEGERs: [true, 2, 2047]
+-----BEGIN DH PARAMETERS-----
+MIIBDAKCAQEA//////////+t+FRYortKmq/cViAnPTzx2LnFg84tNpWp4TZBFGQz
++8yTnc4kmz75fS/jY2MMddj2gbICrsRhetPfHtXV/WVhJDP1H18GbtCFY2VVPe0a
+87VXE15/V8k1mE8McODmi3fipona8+/och3xWKE2rec1MKzKT0g6eXq8CrGCsyT7
+YdEIqUuyyOP7uWrat2DX9GgdT0Kj3jlN9K5W7edjcrsZCwenyO4KbXCeAvzhzffi
+7MA0BM0oNC9hkXL+nOmFg/+OTxIy7vKBg8P+OxtMb61zO7X8vC7CIAXFjvGDfRaD
+ssbzSibBsu/6iGtCOGEoXJf//////////wIBAgICAQA=
+-----END DH PARAMETERS-----
+three INTEGERs PEM: [OpenSSL::PKey::DH, true, true]
+PKey.read(two INTEGERs): [OpenSSL::PKey::DH, 1024, 65537]
+== parameters
+p, q, g: [2048, 2047, true, 2]
+values: [nil, nil, false, false]
+params: {"p" => 2048, "q" => 2047, "g" => 2, "pub_key" => nil, "priv_key" => nil}
+oid: "dhKeyAgreement"
+inspect: ["#<OpenSSL::PKey::DH:0x... oid=dhKeyAgreement type_name=DH provider=default>", "#<OpenSSL::PKey::DH:0x... oid=dhKeyAgreement type_name=DH>", "#<OpenSSL::PKey::DH:0x... oid=dhKeyAgreement type_name=DH provider=default>"]
+modp2048 q: [2047, true]
+ffdhe2048's p with g = 5: [nil, 5, {"p" => 2048, "q" => nil, "g" => 3, "pub_key" => nil, "priv_key" => nil}]
+DH.new: ArgumentError: OpenSSL::PKey::DH.new cannot be called without arguments; pkeys are immutable with OpenSSL 3.0
+== key pairs
+generate_key(dh): [OpenSSL::PKey::DH, true, true, {"p" => 2048, "q" => 2047, "g" => 2}]
+generated values: [OpenSSL::BN, OpenSSL::BN, true, true]
+generated key's parameters: [true, true, "#<OpenSSL::PKey::DH:0x... oid=dhKeyAgreement type_name=DH provider=default>"]
+input unchanged: [false, false, nil]
+on three INTEGERs: true
+public_key: [OpenSSL::PKey::DH, false, false, nil, nil, true, "#<OpenSSL::PKey::DH:0x... oid=dhKeyAgreement type_name=DH>"]
+public_key params: {"p" => 2048, "q" => 2047, "g" => 2, "pub_key" => nil, "priv_key" => nil}
+== key agreement
+compute_key: true
+derive: [true, true]
+secret: [#<Encoding:BINARY (ASCII-8BIT)>, true]
+fixed peer exponent: true
+compute_key(Integer): true
+compute_key(non-residue): String
+leading zero: [true, true, true]
+== params_ok?
+ffdhe2048: true
+modp2048: true
+ffdhe2048's p with g = 5: true
+p even: false
+g = 1: false
+odd composite p: false
+p = 23: false
+== errors
+DH.new(junk): OpenSSL::PKey::PKeyError: could not parse pkey
+DH.new(RSA private key): OpenSSL::PKey::PKeyError: incorrect pkey type: rsaEncryption
+DH.new(RSA public key): OpenSSL::PKey::PKeyError: incorrect pkey type: rsaEncryption
+PKey.read(junk): OpenSSL::PKey::PKeyError: Could not parse PKey
+compute_key without a private value: OpenSSL::PKey::PKeyError: EVP_PKEY_derive: no private value
+compute_key(0): OpenSSL::PKey::PKeyError: EVP_PKEY_derive_set_peer
+compute_key(1): OpenSSL::PKey::PKeyError: EVP_PKEY_derive_set_peer
+compute_key(p-1): OpenSSL::PKey::PKeyError: EVP_PKEY_derive_set_peer
+compute_key(p): OpenSSL::PKey::PKeyError: EVP_PKEY_derive_set_peer
+derive(parameters): OpenSSL::PKey::PKeyError: EVP_PKEY_derive_set_peer
+derive(other parameters): OpenSSL::PKey::PKeyError: EVP_PKEY_derive_set_peer: mismatching domain parameters
+the peer before the private value: ["EVP_PKEY_derive_set_peer", "EVP_PKEY_derive_set_peer"]
+generate_key on p = 23: OpenSSL::PKey::PKeyError: EVP_PKEY_keygen: modulus too small
+generate_key on an even p: OpenSSL::PKey::PKeyError: EVP_PKEY_keygen: BN lib
+generate_key!: OpenSSL::PKey::PKeyError: OpenSSL::PKey::DH is immutable on OpenSSL 3.0; use OpenSSL::PKey.generate_key instead
+set_pqg: OpenSSL::PKey::PKeyError: dh#set_pqg= is incompatible with OpenSSL 3.0
+set_key: OpenSSL::PKey::PKeyError: dh#set_key= is incompatible with OpenSSL 3.0
+== parameter generation
+DH.generate(512): true
+DH.new(512): true
+generate_parameters: true
