@@ -1,0 +1,12 @@
+[:slow, true]
+[:counted, true]
+[:result, true, true, 80]
+[:gc, true]
+[:tcpsocket, IO::TimeoutError, "user specified timeout", true]
+[:tcp, IO::TimeoutError, "user specified timeout", true]
+[:raise, RuntimeError, "stop", true]
+[:kill, true, true, false]
+[:abandoned, 20, IO::TimeoutError]
+[:after_gc, 1000]
+[:numeric, true, "127.0.0.1", "127.0.0.1"]
+:done

@@ -138,7 +138,8 @@ class TCPSocket < IPSocket
   def self.__for_fd(fd) = new(fd, :__kenny_fd)
 
   def initialize(host, port, _local_host = nil, _local_port = nil, connect_timeout: nil, resolv_timeout: nil, fast_fallback: nil)
-    fd = port.equal?(:__kenny_fd) ? host : Kenny::SocketNative.tcp_connect(host, port)
+    fd = port.equal?(:__kenny_fd) ? host : Kenny::SocketNative.tcp_connect(host, port, resolv_timeout)
+    Socket.__kenny_resolv_timeout("#{host} port #{port}") unless fd
     super(fd, "r+")
     binmode
     self.sync = true
@@ -313,7 +314,9 @@ class Socket < BasicSocket
   def self.tcp(host, port, local_host = nil, local_port = nil, connect_timeout: nil, resolv_timeout: nil, fast_fallback: nil)
     last = nil
     sock = nil
-    Addrinfo.getaddrinfo(host, port, nil, :STREAM).each do |ai|
+    addrs = Addrinfo.__kenny_getaddrinfo(host, port, nil, :STREAM, nil, nil, resolv_timeout)
+    __kenny_resolv_timeout("#{host}:#{port}") unless addrs
+    addrs.each do |ai|
       s = Socket.new(ai.pfamily, ai.socktype, ai.protocol)
       begin
         s.bind(Addrinfo.getaddrinfo(local_host, local_port, ai.pfamily, :STREAM).first) if local_host || local_port
@@ -341,6 +344,13 @@ class Socket < BasicSocket
     ensure
       sock.close unless sock.closed?
     end
+  end
+
+  # A resolv_timeout that passed, as CRuby raises it (`where`: the host and port as its 4.0
+  # message names them)
+  def self.__kenny_resolv_timeout(where)
+    raise IO::TimeoutError, "user specified timeout for #{where}" if RUBY_VERSION >= "4"
+    raise Errno::ETIMEDOUT, "user specified timeout"
   end
 
   def self.unix(path)
@@ -541,12 +551,18 @@ class Addrinfo
   end
 
   def self.getaddrinfo(nodename, service, family = nil, socktype = nil, protocol = nil, flags = nil, timeout: nil)
+    __kenny_getaddrinfo(nodename, service, family, socktype, protocol, flags, nil)
+  end
+
+  # getaddrinfo that stops waiting after resolv_timeout seconds (nil then)
+  def self.__kenny_getaddrinfo(nodename, service, family, socktype, protocol, flags, resolv_timeout)
     fam = family.nil? ? 0 : Socket.__kenny_family(family)
     st = socktype.nil? ? 0 : Socket.__kenny_socktype(socktype)
     iname = nil
     iname = nodename.to_s if nodename.is_a?(String) && !nodename.empty? && !__kenny_numeric_host?(nodename)
     iname = "#{iname}:#{service}" if service.is_a?(String) && !service.match?(/\A\d+\z/)
-    Kenny::SocketNative.getaddrinfo(nodename, service, fam, st, protocol || 0, flags || 0).map do |r|
+    rows = Kenny::SocketNative.getaddrinfo(nodename, service, fam, st, protocol || 0, flags || 0, resolv_timeout)
+    rows&.map do |r|
       __kenny(r[7], r[4], r[5], r[6], r[8], iname)
     end
   end

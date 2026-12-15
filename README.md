@@ -305,7 +305,9 @@ File reads and writes and SQLite
 queries run as blocking calls, during which the core's waiting threads go to an idle (or
 spare) core and collections don't wait for them. A thread waiting for another connection's
 write lock (`busy_timeout`, or Rails 8's `busy_handler_timeout`) lets other threads run and
-resumes on its own OS thread, which SQLite's connection mutex belongs to. No GVL: a data race can lose
+resumes on its own OS thread, which SQLite's connection mutex belongs to. Name resolution runs
+on a helper OS thread, off the core, while the thread that asked is parked; `resolv_timeout:`,
+`Thread#raise` and `Thread#kill` end the wait. No GVL: a data race can lose
 an update but never crashes the process ([docs/LANGUAGE.md](docs/LANGUAGE.md), rule 4).
 As in CRuby, a thread that reaches a constant another thread is autoloading waits until that
 file has run, and one IO object can be used by several threads at once.
@@ -436,8 +438,7 @@ Bundler's runtime API on gems resolved at build time;
 the socket library: `TCPSocket`/`TCPServer`, `UDPSocket`, `UNIXSocket`/`UNIXServer` (and
 `.pair`), `Socket` on sockaddr strings (`connect`/`connect_nonblock`/`bind`/`listen`/`accept`,
 and on datagram sockets `send` to an address and `recvfrom`/`recvfrom_nonblock`),
-`Addrinfo`, `Socket::Option` (`send_io`/`recv_io`: not yet;
-name resolution blocks); FFI bindings load (their
+`Addrinfo`, `Socket::Option` (`send_io`/`recv_io`: not yet); FFI bindings load (their
 declarations work) but calling a C function through FFI raises NotImplementedError. As with
 the ffi gem, `ffi_lib` raises LoadError when the library isn't installed, so optional native
 dependencies (Active Storage's libvips) are skipped.
@@ -535,6 +536,7 @@ Environment variables read by `kenny build` or by compiled programs.
 | `KENNY_KEEPALIVE_TIMEOUT` | Seconds before an idle keep-alive connection is closed (default 20; `0` off) |
 | `KENNY_SCHED_STATS=1` | Print how often threads moved between cores |
 | `KENNY_NO_STEAL=1` | Keep threads on the core they started on (to compare) |
+| `KENNY_TEST_RESOLVE_DELAY_MS` | A test aid: each lookup of a host name waits this many milliseconds first (`tests/ruby/socket_resolve.rb`) |
 </details>
 
 <details>
