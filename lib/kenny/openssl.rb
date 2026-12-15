@@ -7,10 +7,10 @@
 # and a Store that verifies chains as OpenSSL 3.6 does) are Ruby, in kenny/openssl_asn1.rb
 # and kenny/openssl_x509*.rb, with signatures checked natively (openssl_x509.rs). EC keys
 # (kenny/openssl_ec.rb) and Ed25519 keys (kenny/openssl_ed25519.rb) have their arithmetic in
-# openssl_ec.rs. TLS (SSLContext, SSLSocket) runs on rustls
-# (kenny/openssl_ssl.rb, openssl_tls.rs) under the gem's own openssl/ssl.rb. DSA and DH
-# keys are not provided: their classes exist (gems refer to them when loading), and using
-# them raises NotImplementedError.
+# openssl_ec.rs. DH keys on given parameters (kenny/openssl_dh.rb) are Ruby, on Integers.
+# TLS (SSLContext, SSLSocket) runs on rustls (kenny/openssl_ssl.rb, openssl_tls.rs) under the
+# gem's own openssl/ssl.rb. DSA keys and DH parameter generation are not provided: the DSA
+# class exists (gems refer to it when loading), and using it raises NotImplementedError.
 # (OpenSSL::Digest is a Digest::Class, as in CRuby, whose openssl.so requires "digest")
 require "digest"
 __kenny_openssl_init
@@ -367,9 +367,10 @@ module OpenSSL
       end
     end
 
-    # DSA and DH keys aren't implemented; the classes exist for the gems that name them. (EC
-    # keys are in kenny/openssl_ec.rb, Ed25519 keys in kenny/openssl_ed25519.rb.)
-    { DSA: DSAError, DH: DHError }.each do |name, _err|
+    # DSA keys aren't implemented; the class exists for the gems that name it. (EC keys are in
+    # kenny/openssl_ec.rb, Ed25519 keys in kenny/openssl_ed25519.rb, DH keys in
+    # kenny/openssl_dh.rb.)
+    { DSA: DSAError }.each do |name, _err|
       const_set(name, Class.new(PKey) {
         define_method(:initialize) do |*|
           raise NotImplementedError, "OpenSSL::PKey::#{name} keys are not supported by Kenny (RSA, EC and Ed25519 keys are)"

@@ -376,8 +376,9 @@ without a Gemfile so are the gems that Ruby bundles in place of former stdlib pa
 - yaml (Psych API; its tree API, `Psych.parse`, `Psych::Nodes`, `YAMLTree` ..., is psych's
   Ruby code on native parse events and a port of libyaml's emitter)
 - openssl: digests, HMAC, ciphers, RSA, EC (P-256/384/521, secp256k1: ECDSA, ECDH) and
-  Ed25519 keys, ASN1, X509 certificates verified as OpenSSL does, and TLS 1.2/1.3 on rustls
-  under the gem's own `openssl/ssl.rb`, so Net::HTTP does https; no DSA, DH or X25519
+  Ed25519 keys, DH keys on given parameters (`DH PARAMETERS`, `compute_key`, `derive`), ASN1,
+  X509 certificates verified as OpenSSL does, and TLS 1.2/1.3 on rustls under the gem's own
+  `openssl/ssl.rb`, so Net::HTTP does https; no DSA, X25519 or DH parameter generation
 - Marshal (byte-compatible format 4.8)
 - cgi/escape, erb/escape (Rails' `html_escape`), plus `Gem::Version`/`Gem::Requirement`
 - **Nokogiri** (html5ever and quick-xml underneath, its own XPath 1.0 engine, a SAX
