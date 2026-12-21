@@ -42,5 +42,10 @@ p521 = { version = "0.14.0", default-features = false, features = ["std", "ecdsa
 ecdsa = { version = "0.17.0", default-features = false, features = ["std", "der", "algorithm"] }
 elliptic-curve = { version = "0.14.3", default-features = false, features = ["std", "arithmetic", "ecdh"] }
 
+# the unwind tables' rows, for the collector's stack walk in a runtime built without frame
+# pointers (src/unwind.rs)
+[target.'cfg(target_os = "linux")'.dependencies]
+gimli = { version = "0.33.0", default-features = false, features = ["read"] }
+
 [lib]
 crate-type = ["staticlib", "rlib"]

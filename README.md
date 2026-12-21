@@ -263,7 +263,8 @@ blog example under load is under 1 ms.
 The heap is scanned precisely, and so are compiled
 frames: the compiler emits a stack map for every call (Cranelift's, in the binary and in
 eval'd code) listing the slots that hold Ruby values across it, and a compacting collection
-finds those frames by walking frame pointers. The rest of a stack (native frames,
+finds those frames by walking frame pointers, or in a Linux runtime built without them by
+the unwind tables (`.eh_frame`) the binary carries. The rest of a stack (native frames,
 registers, values the maps don't list) is scanned conservatively.
 
 A major collection can
@@ -479,11 +480,15 @@ name, pattern matching's `in` ...), a space or comment can still get another sta
   3 of 3 (7 of 15 and 2 of 3 before `require`, YAML loading, `eval` and others were
   audited); with every collection a major one (`KENNY_GC_GENERATIONAL=0 KENNY_GC_MIN=500
   KENNY_GC_COMPACT=always`) 683 of 691 in the gem tests (574 before). A method not audited
-  yet still makes a collection skip compaction. Precise frames need frame pointers on every
-  frame: Apple platforms keep them, and
+  yet still makes a collection skip compaction. Precise frames come from frame pointers
+  where every frame has them: Apple platforms keep them, and
   on Linux the runtime and the C it builds are compiled with them (`.cargo/config.toml`).
-  A runtime built without them scans stacks word by word for native frames instead, which
-  rarely lets a busy server compact (`KENNY_GC_PRECISE=1` forces precise frames).
+  A Linux runtime built without them (another toolchain's or a distribution's flags) reads
+  each native frame's caller from the unwind tables instead (`KENNY_GC_PRECISE=2` does on
+  any Linux build) and compacts as often: the blog under load on aarch64 at 13 of 13 majors
+  (0 of 13 before). A frame without unwind information (a C library built without the
+  tables) has its stack scanned word by word for native frames, like a stack whose
+  frame-pointer chain breaks, and that rarely lets a collection compact.
 - Memory: serving on 12 cores takes about 1.6x the memory of one (the blog on macOS: ~219 MB,
   one core ~139 MB). The young generation grows with the number of cores (up to 4 times, so
   that the pauses that stop every core are fewer), and so does what the allocator keeps per
@@ -503,7 +508,7 @@ name, pattern matching's `in` ...), a space or comment can still get another sta
 | `tests/run.sh` | The test suite against Ruby 3.4 |
 | `tests/run.sh 4.0` | Against an installed Ruby 4.0 (a test's `.4.0.out` holds what 4.0 prints differently) |
 | | On Linux a test's `.linux.out` (or `.4.0.linux.out`) holds what CRuby prints there: other errno numbers, `Fcntl` constants and libm digits ([tools/linux/Dockerfile](tools/linux/Dockerfile) runs the suite in a container) |
-| CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) | `tests/run.sh` on Linux x86-64 and arm64 and on macOS, against Ruby 3.4 and 4.0 |
+| CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) | `tests/run.sh` on Linux x86-64 and arm64 and on macOS, against Ruby 3.4 and 4.0; on Linux also with a runtime built without frame pointers |
 | `tests/gems/run.sh [gem ...]` | Gems, under CRuby and Kenny |
 | `tests/server/run.sh [pattern]` | The HTTP server: a test app's binary started with different settings, driven over raw sockets by a CRuby script (~20 s) |
 | `bench/run.sh` | The benchmarks (`RUBY=/path/to/ruby`, `RUBY_OPTS=--yjit`) |
@@ -556,7 +561,7 @@ Environment variables read by `kenny build` or by compiled programs.
 | `KENNY_GC_GENERATIONAL=0` | Turn minor collections off |
 | `KENNY_GC_AGING=0` | Promote young objects after one minor collection instead of two |
 | `KENNY_GC_COMPACT` | `0` never moves objects, `always` tries at every major collection |
-| `KENNY_GC_PRECISE` | `0` scans compiled frames conservatively (pinning what they hold), `1` precisely where that is not the default |
+| `KENNY_GC_PRECISE` | How a compacting collection finds compiled frames: `0` not at all (it scans them conservatively, pinning what they hold), `1` by frame pointers, `2` by the unwind tables (Linux). The default is `1` where every frame has a frame pointer, else `2` on Linux |
 | `KENNY_MALLOC` | `auto` / `system` / `mimalloc`: the allocator behind Rust allocations. On macOS `auto` (the default) uses mimalloc while one core runs Ruby code and the system allocator once several do (it keeps far less memory resident when threads free each other's objects); elsewhere mimalloc, which once several cores run Ruby code purges freed pages at once and has each core tidy its heap after every major collection (`KENNY_MI_TRIM=0` doesn't: ~470 MB instead of ~350 for the blog on Linux) |
 | `KENNY_EVAL_CACHE` | Size of the cache of `eval`'d code (default 2000) |
 
@@ -604,11 +609,8 @@ An uncaught exception and a failed request always print the full backtrace.
    11-12k req/s against ~9.5k for the default on 12 cores at the same memory, with requests
    that never block; check it with slow requests before changing the default
    ([#43](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/43))
-2. Compaction without frame pointers: a runtime built without them scans native frames word by
-   word and rarely compacts a busy server
-   ([#45](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/45))
-3. OpenSSL: no DSA, DH or X25519 keys
+2. OpenSSL: no DSA, DH or X25519 keys
    ([#51](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/51))
-4. Ripper: lexer states of some tokens (spaces, heredoc ends) can differ from CRuby's, and
+3. Ripper: lexer states of some tokens (spaces, heredoc ends) can differ from CRuby's, and
    `Ripper#state`/`#token` are nil
    ([#52](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/52))

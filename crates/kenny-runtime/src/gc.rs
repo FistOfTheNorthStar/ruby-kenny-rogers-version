@@ -158,6 +158,8 @@ pub struct PHeap {
     /// While parked or idle: where its stack ends, and its callee-saved registers.
     pub saved_sp: usize,
     pub regs: [usize; 16],
+    /// Where it parked or went idle (for a walk of its frames: stackmap.rs).
+    pub at: crate::stackmap::Here,
     /// Buffers this thread replaced (see `mt::retire`), freed by the next collection.
     pub retired: Vec<(usize, usize, usize)>,
     /// Old containers/objects written since the last collection (the write barrier).
@@ -182,6 +184,7 @@ impl PHeap {
             waker: std::sync::OnceLock::new(),
             saved_sp: 0,
             regs: [0; 16],
+            at: crate::stackmap::Here { pc: 0, sp: 0, fp: 0, lr: 0 },
             retired: Vec::new(),
             remembered: Vec::new(),
         }
@@ -1452,6 +1455,7 @@ fn park() {
     let ph = &mut crate::core::pst().heap;
     spill_registers(&mut ph.regs);
     ph.saved_sp = approx_sp_here();
+    ph.at = crate::stackmap::here();
     ph.waker.get_or_init(std::thread::current);
     loop {
     ph.status.store(PARKED, Ordering::SeqCst);
@@ -1497,6 +1501,7 @@ pub fn blocking<R>(f: impl FnOnce() -> R) -> R {
     let ph = &mut crate::core::pst().heap;
     spill_registers(&mut ph.regs);
     ph.saved_sp = approx_sp_here();
+    ph.at = crate::stackmap::here();
     ph.status.store(IDLE, Ordering::SeqCst);
     let r = f();
     let ph = &mut crate::core::pst().heap;
@@ -1532,6 +1537,7 @@ pub fn unblocked<R>(f: impl FnOnce() -> R) -> R {
     let ph = &mut crate::core::pst().heap;
     spill_registers(&mut ph.regs);
     ph.saved_sp = approx_sp_here();
+    ph.at = crate::stackmap::here();
     ph.status.store(IDLE, Ordering::SeqCst);
     r
 }
@@ -2946,7 +2952,7 @@ fn compaction_safe() -> bool {
     // (only for the collections it blocks: the report stops after 200, and a process under
     // load runs more majors than that)
     if why.is_some() && std::env::var_os("KENNY_GC_COMPACT_STATS").is_some_and(|v| v == "2") {
-        crate::stackmap::native_report(&all_stacks());
+        crate::stackmap::native_report(&all_stacks(crate::stackmap::here()));
     }
     if let Some(why) = why {
         if let Some(st) = std::env::var_os("KENNY_GC_COMPACT_STATS") {
@@ -2957,25 +2963,31 @@ fn compaction_safe() -> bool {
     }
     true
 }
-/// Every stack a collection scans, as (frame pointer, lowest, highest address): this
-/// thread's (from here), the other Ps' (stopped or idle) and suspended threads' and Fibers'.
-#[inline(never)]
-fn all_stacks() -> Vec<(usize, usize, usize)> {
-    let mut out = vec![(crate::stackmap::frame_pointer(), approx_sp_here(), crate::core::pst().heap.stack_base)];
+/// Every stack a collection scans: this thread's (from `at`, taken with `stackmap::here` in
+/// a frame that stays while the stacks are walked), the other Ps' (stopped or idle) and
+/// suspended threads' and Fibers'.
+fn all_stacks(at: crate::stackmap::Here) -> Vec<crate::stackmap::Stack> {
+    use crate::stackmap::Stack;
+    let mut out = vec![Stack { at, lo: at.sp, hi: crate::core::pst().heap.stack_base }];
     let me = &crate::core::pst().heap as *const PHeap;
     for &p in gc_ps().iter() {
         let ph = unsafe { &(*(p as *const PState)).heap };
         if !std::ptr::eq(ph, me) && ph.saved_sp != 0 {
-            out.push((ph.regs[crate::stackmap::FP_REG], ph.saved_sp, ph.stack_base));
+            out.push(Stack { at: ph.at, lo: ph.saved_sp, hi: ph.stack_base });
         }
     }
-    for (sp, base, fp) in crate::thread::suspended_frames() {
-        out.push((fp, sp, base));
+    for (sp, base, at) in crate::thread::suspended_frames() {
+        out.push(Stack { at, lo: sp, hi: base });
     }
     out
 }
-fn stacks_hi(s: &[(usize, usize, usize)]) -> FxHashSet<usize> {
-    s.iter().map(|x| x.2).collect()
+fn stacks_hi(s: &[crate::stackmap::Stack]) -> FxHashSet<usize> {
+    s.iter().map(|x| x.hi).collect()
+}
+/// KENNY_GC_COMPACT_VERIFY: also compare the two ways of walking a stack (stackmap.rs).
+fn verify_walks() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("KENNY_GC_COMPACT_VERIFY").is_some())
 }
 fn compaction_blocker() -> Option<&'static str> {
     if crate::core::C_CALLS.load(Ordering::SeqCst) != 0 {
@@ -3005,7 +3017,14 @@ fn compaction_blocker() -> Option<&'static str> {
     if crate::stackmap::precise_enabled() {
         // (frame records, not every word: a dead word in a frame often holds an old return
         // address; a stack whose chain of records is broken is scanned word by word)
-        let stacks = all_stacks();
+        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+        if crate::stackmap::frames() == crate::stackmap::Frames::Unwind || verify_walks() {
+            crate::unwind::refresh();
+        }
+        let stacks = all_stacks(crate::stackmap::here());
+        if verify_walks() {
+            crate::stackmap::verify_walks(&stacks, &marks);
+        }
         let me = &crate::core::pst().heap as *const PHeap;
         for &p in gc_ps().iter() {
             let ph = unsafe { &(*(p as *const PState)).heap };
@@ -3013,19 +3032,19 @@ fn compaction_blocker() -> Option<&'static str> {
                 return Some("another thread is in a native method");
             }
         }
-        for (i, &(fp, lo, hi)) in stacks.iter().enumerate() {
-            let native = match crate::stackmap::chain_has(fp, lo, hi, &marks) {
+        for (i, st) in stacks.iter().enumerate() {
+            let native = match crate::stackmap::has_native(st, &marks) {
                 Some(b) => b,
-                None => scan(lo, hi),
+                None => scan(st.lo, st.hi),
             };
             if native {
                 return Some(if i == 0 { "this thread is in a native method" } else { "another thread, or a suspended thread or Fiber, is in a native method" });
             }
         }
-        if let Some(stacks) = heap().stack_provider {
+        if let Some(more) = heap().stack_provider {
             // (the suspended stacks again, for any all_stacks doesn't know)
-            let known: FxHashSet<usize> = stacks_hi(&all_stacks());
-            if stacks().into_iter().any(|(lo, hi)| !known.contains(&hi) && scan(lo, hi)) {
+            let known: FxHashSet<usize> = stacks_hi(&stacks);
+            if more().into_iter().any(|(lo, hi)| !known.contains(&hi) && scan(lo, hi)) {
                 return Some("a suspended thread or Fiber is in a native method");
             }
         }
@@ -3127,7 +3146,7 @@ fn compact_verify(h: &Heap) {
 /// meanwhile, and none of them runs code of those frames until the collection is over.
 static PRECISE: G<Vec<(usize, V)>> = G::new(Vec::new());
 fn take_precise_slots() {
-    let slots = crate::stackmap::precise_slots(&all_stacks());
+    let slots = crate::stackmap::precise_slots(&all_stacks(crate::stackmap::here()));
     let p = PRECISE.get();
     p.clear();
     p.reserve(slots.len());

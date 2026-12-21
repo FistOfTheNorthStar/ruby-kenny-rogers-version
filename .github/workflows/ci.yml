@@ -1,4 +1,5 @@
-# The test suite (tests/run.sh) on Linux x86-64 and arm64 and on macOS, against Ruby 3.4 and 4.0.
+# The test suite (tests/run.sh) on Linux x86-64 and arm64 and on macOS, against Ruby 3.4 and 4.0,
+# and on Linux once more with a runtime built without frame pointers.
 name: CI
 
 on:
@@ -33,4 +34,38 @@ jobs:
         run: cargo build --release
       - name: Test
         # (the Ruby setup-ruby installed: .ruby-version names 3.4)
+        run: KENNY_RUBY="$(command -v ruby)" tests/run.sh
+
+  # What another toolchain or a distribution may build: no frame pointers in the runtime or
+  # in the C it compiles (the flags here replace .cargo/config.toml's). The collector then
+  # finds the frames of a stack from the unwind tables (kenny-runtime unwind.rs), and the
+  # compaction tests fail if that doesn't let it move objects.
+  no-frame-pointers:
+    name: ${{ matrix.os }} / no frame pointers
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
+    env:
+      RUSTFLAGS: -C force-frame-pointers=no
+      CFLAGS_x86_64_unknown_linux_gnu: -fomit-frame-pointer
+      CXXFLAGS_x86_64_unknown_linux_gnu: -fomit-frame-pointer
+      CFLAGS_aarch64_unknown_linux_gnu: -fomit-frame-pointer
+      CXXFLAGS_aarch64_unknown_linux_gnu: -fomit-frame-pointer
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4.13"
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: no-frame-pointers
+      - name: Gems the tests use
+        run: gem install --no-document sqlite3:1.7.3 sassc:2.4.0 execjs:2.10.0 rack:3.2.9 prism:1.9.0
+      - name: Build
+        run: cargo build --release
+      - name: Test
         run: KENNY_RUBY="$(command -v ruby)" tests/run.sh

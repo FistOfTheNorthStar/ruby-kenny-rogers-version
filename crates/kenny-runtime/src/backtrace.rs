@@ -44,7 +44,7 @@ const EXACT: u32 = 1 << 31;
 unsafe impl Send for Func {}
 unsafe impl Sync for Func {}
 
-struct Table {
+pub struct Table {
     funcs: Vec<Func>,
     sorted: bool,
 }
@@ -373,6 +373,27 @@ pub fn innermost() -> Option<usize> {
         n += 1;
     }
     None
+}
+
+/// The compiled functions, for asking whether a return address is into one of them (the
+/// collector's stack walk: unwind.rs).
+pub struct Compiled(std::sync::RwLockReadGuard<'static, Table>);
+impl Compiled {
+    pub fn returns_into(&self, ret: usize) -> bool {
+        if self.0.sorted { find(&self.0.funcs, ret).is_some() } else { self.0.funcs.iter().any(|f| ret > f.start && ret <= f.end) }
+    }
+}
+pub fn compiled() -> Compiled {
+    if !TABLE.read().unwrap().sorted {
+        // (during a collection: never wait for a thread that stopped while reading the table)
+        if let Ok(mut t) = TABLE.try_write() {
+            if !t.sorted {
+                t.funcs.sort_by_key(|f| f.start);
+                t.sorted = true;
+            }
+        }
+    }
+    Compiled(TABLE.read().unwrap())
 }
 
 fn find(funcs: &[Func], addr: usize) -> Option<&Func> {

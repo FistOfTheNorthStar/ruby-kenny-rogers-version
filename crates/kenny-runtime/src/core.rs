@@ -589,25 +589,11 @@ pub fn native_return_addresses() -> [usize; 2] {
     fn not_a_leaf() {
         std::hint::black_box(());
     }
-    /// The return address saved in the current function's frame record (it must have one:
-    /// call `not_a_leaf` first).
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    /// The return address of the current function (with frame records it must have one: call
+    /// `not_a_leaf` first).
     #[inline(always)]
     fn own_return_address() -> usize {
-        let fp: usize;
-        #[cfg(target_arch = "aarch64")]
-        unsafe {
-            std::arch::asm!("mov {}, x29", out(reg) fp, options(nomem, nostack));
-        }
-        #[cfg(target_arch = "x86_64")]
-        unsafe {
-            std::arch::asm!("mov {}, rbp", out(reg) fp, options(nomem, nostack));
-        }
-        (unsafe { *((fp + 8) as *const usize) }) & 0x0000_ffff_ffff_ffff
-    }
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-    fn own_return_address() -> usize {
-        0
+        crate::stackmap::return_address(crate::stackmap::here())
     }
     fn probe0(_: V, _: &[V], _: V) -> V {
         not_a_leaf();

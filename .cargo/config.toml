@@ -1,7 +1,9 @@
 # Linux: frame pointers in the runtime and in the C libraries it builds. A compacting
 # collection finds the precise stack slots of compiled frames by walking frame-pointer
 # chains (kenny-runtime stackmap.rs); Apple platforms keep frame pointers anyway, and
-# compiled Ruby code always does (kenny-compiler `preserve_frame_pointers`).
+# compiled Ruby code always does (kenny-compiler `preserve_frame_pointers`). A runtime
+# built without them (RUSTFLAGS and CFLAGS_* in the environment replace these) reads the
+# unwind tables instead (kenny-runtime unwind.rs).
 [target.'cfg(target_os = "linux")']
 rustflags = ["-C", "force-frame-pointers=yes"]
 

@@ -349,6 +349,8 @@ impl<M: Module> Compiler<M> {
         let mut ctx = cranelift_codegen::Context::for_function(func);
         if let Err(e) = self.module.define_function(id, &mut ctx) {
             self.errors.push(format!("internal codegen error in integer copy of {}: {e:?}", String::from_utf8_lossy(name)));
+        } else if let Some(code) = ctx.compiled_code() {
+            self.record_code(id, code);
         }
         (id, off)
     }

@@ -53,6 +53,8 @@ pub mod svec;
 pub mod poller;
 pub mod prism;
 pub mod thread;
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+pub mod unwind;
 pub mod transcode;
 pub mod vfs;
 pub mod visibility;
