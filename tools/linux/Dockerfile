@@ -11,5 +11,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends clang libclang-
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 ENV PATH=/root/.cargo/bin:$PATH
 WORKDIR /src
-RUN gem install --no-document -i "$(ruby -e "print Gem.default_dir")" sqlite3:1.7.3 sassc:2.4.0 execjs:2.10.0 rack:3.2.8
+RUN gem install --no-document -i "$(ruby -e "print Gem.default_dir")" sqlite3:1.7.3 sassc:2.4.0 execjs:2.10.0 rack:3.2.8 minitest:5.26.1 rspec:3.13.2 rspec-core:3.13.7 rspec-expectations:3.13.6 rspec-mocks:3.13.9 rspec-support:3.13.8 diff-lcs:1.6.2
 CMD ["sh", "-c", "cargo build --release && tests/run.sh"]

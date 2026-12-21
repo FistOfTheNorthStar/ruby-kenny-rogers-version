@@ -1,0 +1,48 @@
+["minitest-5.26.1/lib/minitest/pride_plugin.rb"]
+1
+0
+== passing: exit 0
+Run options: --seed 42
+
+# Running:
+
+..
+
+Finished in X.
+
+2 runs, 3 assertions, 0 failures, 0 errors, 0 skips
+== failing: exit 1
+Run options: --seed 42
+
+# Running:
+
+F.S
+
+Finished in X.
+
+  1) Failure:
+FailingTest#test_fails [test.rb:39]:
+sum.
+Expected: 5
+  Actual: 4
+
+3 runs, 2 assertions, 1 failures, 0 errors, 1 skips
+
+You have skipped tests. Run with --verbose for details.
+== erroring, verbose: exit 1
+Run options: --seed 42 -v
+
+# Running:
+
+ErrorTest#test_raises = 0.00 s = E
+
+Finished in X.
+
+  1) Error:
+ErrorTest#test_raises:
+NoMethodError: undefined method 'upcase' for nil
+    test.rb:46:in 'test_raises'
+
+1 runs, 0 assertions, 0 failures, 1 errors, 0 skips
+== load error: exit 1
+test.rb:52:in 'block in <main>': bad setup (ArgumentError)

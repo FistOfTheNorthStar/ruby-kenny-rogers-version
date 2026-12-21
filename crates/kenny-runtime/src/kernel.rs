@@ -38,11 +38,11 @@ pub fn puts_to(args: &[V], w: &mut dyn FnMut(&[u8])) -> V {
     for &a in args {
         if is_ary(a) {
             // (rooted: `to_s` runs Ruby code, a collection may move the elements)
+            // (an empty Array prints nothing)
             let items = RVec::from(rary(a).v.clone());
-            if items.is_empty() {
-                w(b"\n");
+            if !items.is_empty() {
+                tri!(puts_to(&items, w));
             }
-            tri!(puts_to(&items, w));
             continue;
         }
         let s = match to_s(a) {
@@ -962,9 +962,19 @@ pub fn init() {
         };
         raise_system_exit(code, "exit")
     });
+    // exit!(status = false): no at_exit handlers, and as in CRuby what stdout still buffers is
+    // lost, unless it is a terminal (where CRuby writes each line as it is printed)
     defn(k, "exit!", 0, 1, |_, a, _| {
-        flush_out();
-        std::process::exit(a.first().filter(|x| is_fix(**x)).map(|x| fix(*x) as i32).unwrap_or(0))
+        let code = match a.first() {
+            Some(&QTRUE) => 0,
+            Some(&QFALSE) | None => 1,
+            Some(&x) if is_fix(x) => fix(x) as i32,
+            Some(&x) => return type_error(&format!("no implicit conversion of {} into Integer", class_name(real_class(x)))),
+        };
+        if unsafe { libc::isatty(1) } == 1 {
+            flush_out();
+        }
+        std::process::exit(code)
     });
     defn(k, "abort", 0, 1, |_, a, _| {
         let mut msg = "exit".to_string();
@@ -2106,9 +2116,14 @@ use tri_none;
 /// CRuby's `Exception#full_message` (and the report of an uncaught exception): the location,
 /// the detailed message, the backtrace, then each cause the same way. None if Ruby raised.
 pub fn full_message(e: V, highlight: bool, bottom: bool) -> Option<Vec<u8>> {
+    full_message_hiding(e, highlight, bottom, &[])
+}
+
+/// `full_message` with the causes cut off at any of `hidden` (see `abi::run_at_exit`).
+pub fn full_message_hiding(e: V, highlight: bool, bottom: bool, hidden: &[V]) -> Option<Vec<u8>> {
     let mut chain = vec![e];
     let mut c = ivar_get(e, sym("@__cause"));
-    while is_heap(c) && is_a(c, rt().c.exception) && !chain.contains(&c) {
+    while is_heap(c) && is_a(c, rt().c.exception) && !chain.contains(&c) && !hidden.contains(&c) {
         chain.push(c);
         c = ivar_get(c, sym("@__cause"));
     }
@@ -2118,7 +2133,13 @@ pub fn full_message(e: V, highlight: bool, bottom: bool) -> Option<Vec<u8>> {
         chain.reverse();
     }
     for &x in &chain {
-        let bt = crate::backtrace::exc_backtrace(x);
+        // (through Ruby: a class may override `backtrace`, as Rails' InvalidTestError does to
+        // be reported without one)
+        let mut bt = send(x, sym("backtrace"), &[], QNIL);
+        if bt == UNDEF {
+            pst().pending = Throw::None;
+            bt = crate::backtrace::exc_backtrace(x);
+        }
         let lines: Vec<Vec<u8>> = if is_ary(bt) { rary(bt).v.iter().filter(|l| is_str(**l)).map(|l| rstr(*l).b.clone()).collect() } else { vec![] };
         let loc = lines.first().cloned().unwrap_or_else(|| rt().script_name.clone().into_bytes());
         let mut head = loc;

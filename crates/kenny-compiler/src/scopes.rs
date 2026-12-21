@@ -336,7 +336,8 @@ impl<M: Module> Compiler<M> {
         let bt_label = match spec.kind {
             _ if spec.bt_label.is_some() => spec.bt_label.clone().unwrap(),
             ScopeKind::Top | ScopeKind::Class if self.eval_unit && !self.file_unit && self.fn_labels.is_empty() => "<eval>".to_string(),
-            ScopeKind::Top if self.fn_labels.is_empty() && self.file == self.main_file => "<main>".to_string(),
+            // (a file compiled at runtime was loaded or required: never the main program)
+            ScopeKind::Top if self.fn_labels.is_empty() && self.file == self.main_file && !self.file_unit => "<main>".to_string(),
             ScopeKind::Top => "<top (required)>".to_string(),
             ScopeKind::Block => {
                 // (a block inside inlined code: that code's frame is its parent)

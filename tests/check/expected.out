@@ -1,0 +1,31 @@
+== project
+Rakefile:2: [raises] Ractor doesn't exist under Kenny (NameError)
+app/tracer.rb:3: [raises] TracePoint doesn't exist under Kenny (NameError)
+app/tracer.rb:8: [raises] ObjectSpace.each_object works for Class and Module only (NotImplementedError for other objects)
+lib/legacy.rb:2: [differs] assigning $, has no effect: Array#join and print don't use it
+lib/legacy.rb:6: [differs] the string given to eval assigns the local variable sum: under Kenny the assignment isn't seen outside the string
+lib/legacy.rb:11: [differs] encode with Shift_JIS: only ASCII text converts (other text raises); Kenny converts between UTF-8, UTF-16, UTF-32, ISO-8859-1 and Windows-1252
+lib/legacy.rb:16: [differs] refining Integer#* has no effect: `a * b` keeps calling the built-in one
+lib/legacy.rb:21: [differs] local_variable_set changes the Binding's copy of the variable, not the variable
+lib/numbers.rb:2: [raises] Integer#+ can't be redefined (NotImplementedError)
+lib/numbers.rb:11: [build] flip-flops are not supported
+spec/iseq_spec.rb:1: [raises] require "objspace": Kenny has no objspace library (LoadError)
+spec/iseq_spec.rb:5: [raises] RubyVM::InstructionSequence doesn't exist under Kenny (NameError)
+
+6 files, 5 with findings: 1 build, 6 raises, 5 differs
+exit 1
+== project, from outside
+project/Rakefile:2: [raises] Ractor doesn't exist under Kenny (NameError)
+project/app/tracer.rb:3: [raises] TracePoint doesn't exist under Kenny (NameError)
+== file
+warning: app/tracer.rb:3: [raises] TracePoint doesn't exist under Kenny (NameError)
+warning: app/tracer.rb:8: [raises] ObjectSpace.each_object works for Class and Module only (NotImplementedError for other objects)
+exit 0
+== gems
+3 files: nothing Kenny leaves out is used
+
+6 gems (213 files, without the groups development). These use something Kenny leaves out, in code that may never run:
+  rspec-mocks 3.13.9: ObjectSpace._id2ref
+exit 0
+== gems, listed
+    rspec-mocks-3.13.9/lib/rspec/mocks/space.rb:194: [raises] ObjectSpace._id2ref doesn't exist under Kenny (NoMethodError)

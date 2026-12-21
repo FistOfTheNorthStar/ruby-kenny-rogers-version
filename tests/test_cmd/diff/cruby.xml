@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+<testsuite name="PostTest" filepath="test/models/post_test.rb" skipped="1" failures="1" errors="0" tests="4" assertions="5" time="0.021">
+  <testcase name="test_fixtures_load" lineno="4" classname="PostTest" assertions="2" time="0.004" file="test/models/post_test.rb"></testcase>
+  <testcase name="test_a_failing_assertion" lineno="16" classname="PostTest" assertions="1" time="0.003" file="test/models/post_test.rb">
+    <failure type="Minitest::Assertion" message="Expected: &quot;Second post&quot;&#10;  Actual: &quot;First post&quot;">
+Failure:
+test_a_failing_assertion(PostTest) [test/models/post_test.rb:17]:
+Expected: "Second post"
+  Actual: "First post"
+    </failure>
+  </testcase>
+  <testcase name="test_skipped" lineno="24" classname="PostTest" assertions="0" time="0.001" file="test/models/post_test.rb"><skipped type="Minitest::Skip" message="not implemented"/></testcase>
+  <testcase name="test_saves" lineno="30" classname="PostTest" assertions="2" time="0.004" file="test/models/post_test.rb"></testcase>
+</testsuite>
+</testsuites>

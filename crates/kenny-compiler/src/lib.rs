@@ -31,6 +31,7 @@ mod gem_extras;
 mod gcmap;
 #[cfg(feature = "jit")]
 pub mod jit;
+pub mod lint;
 
 use cranelift_codegen::ir::{
     self, condcodes::IntCC, types::I32, types::I64, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, StackSlotData,
@@ -330,6 +331,8 @@ pub struct Compiler<M: Module> {
     pub(crate) ruby: String,
     /// `Options::runtime_load_path`
     pub(crate) runtime_load_path: Vec<PathBuf>,
+    /// `Options::fresh_dirs`
+    pub(crate) fresh_dirs: Vec<PathBuf>,
     /// see `Options::ripper_backend`; set once a compiled file names Ripper's parser
     pub(crate) ripper_backend: Option<PathBuf>,
     pub(crate) ripper_used: bool,
@@ -558,6 +561,7 @@ pub const RUNTIME: &[(&str, &[ir::Type], &[ir::Type])] = &[
     ("kn_eval_cref_into", &[I64], &[I64]),
     ("kn_nesting_tail", &[I64, I64], &[I64]),
     ("kn_register_file", &[I64, I64, I64, I64, I64], &[]),
+    ("kn_register_fresh_dir", &[I64, I64], &[]),
     ("kn_register_debug", &[I64, I64, I64, I64], &[]),
     ("kn_register_stackmaps", &[I64, I64, I64], &[]),
     ("kn_register_ruby", &[I64, I64], &[]),
@@ -632,6 +636,11 @@ pub struct Options {
     pub gem_extras_quiet: Option<PathBuf>,
     /// The `-I` directories (absolute): `$LOAD_PATH` starts with them, as in CRuby.
     pub runtime_load_path: Vec<PathBuf>,
+    /// Directories (absolute) whose compiled-in files the program checks against the disk
+    /// when it starts: one whose source changed since the build is compiled again at runtime,
+    /// from the disk, when it is required (`kenny test`: a test binary kept from an earlier
+    /// commit runs the files as they are now). Empty: compiled-in files are never read.
+    pub fresh_dirs: Vec<PathBuf>,
 }
 
 pub fn compile_file(path: &Path) -> Result<Output, Vec<String>> {
@@ -655,6 +664,7 @@ pub fn compile_with(src: &[u8], path: &Path, opts: &Options) -> Result<Output, V
     c.load_paths = opts.load_paths.clone();
     c.ruby = opts.ruby.clone();
     c.runtime_load_path = opts.runtime_load_path.clone();
+    c.fresh_dirs = opts.fresh_dirs.clone();
     c.ripper_backend = opts.ripper_backend.clone();
     c.gem_extras = opts.gem_extras.clone();
     let canon = |p: &PathBuf| p.canonicalize().unwrap_or(p.clone());
@@ -792,6 +802,7 @@ impl<M: Module> Compiler<M> {
             load_paths: Vec::new(),
             ruby: String::new(),
             runtime_load_path: Vec::new(),
+            fresh_dirs: Vec::new(),
             ripper_backend: None,
             ripper_used: false,
             ripper_quiet: false,
@@ -822,7 +833,8 @@ impl<M: Module> Compiler<M> {
 
 impl Compiler<ObjectModule> {
     fn finish(mut self, toplevel: FuncId) -> Result<Output, String> {
-        let needs_jit = self.needs_jit || (self.reads_load_path && self.unresolved_require);
+        // (a program that checks its files against the disk compiles the changed ones)
+        let needs_jit = self.needs_jit || (self.reads_load_path && self.unresolved_require) || !self.fresh_dirs.is_empty();
         let warnings = std::mem::take(&mut self.warnings);
         let files: Vec<PathBuf> = self.loaded.keys().cloned().collect();
         let e = |x: cranelift_module::ModuleError| x.to_string();
@@ -869,6 +881,17 @@ impl Compiler<ObjectModule> {
                 let p = b.ins().iadd_imm_s(strs, off as i64);
                 let n = b.ins().iconst(I64, d.len() as i64);
                 let f = self.rt_id("kn_register_load_path");
+                let f = self.module.declare_func_in_func(f, b.func);
+                b.ins().call(f, &[p, n]);
+            }
+            // the directories whose files are checked against the disk (`Options::fresh_dirs`)
+            for dir in std::mem::take(&mut self.fresh_dirs) {
+                let d = dir.display().to_string().into_bytes();
+                let off = self.str_offset(&d);
+                let strs = gv(&mut self.module, &mut b, self.strs_id);
+                let p = b.ins().iadd_imm_s(strs, off as i64);
+                let n = b.ins().iconst(I64, d.len() as i64);
+                let f = self.rt_id("kn_register_fresh_dir");
                 let f = self.module.declare_func_in_func(f, b.func);
                 b.ins().call(f, &[p, n]);
             }

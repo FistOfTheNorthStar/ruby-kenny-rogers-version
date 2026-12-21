@@ -19,6 +19,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="#run-a-rails-app">Rails</a> ·
+  <a href="#run-your-tests">Tests</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#status">Status</a> ·
   <a href="#configuration">Configuration</a> ·
@@ -59,7 +60,9 @@ curl localhost:3000/json
 |---|---|
 | `kenny run file.rb [-- args...]` | Compile and run a program |
 | `kenny build file.rb -o out` | Build a standalone executable (`config.ru` for a web app) |
+| `kenny check` | List what the project in this directory uses that Kenny leaves out, without building; see [Check a project](#check-a-project) |
 | `kenny check file.rb` | Compile-check a file without linking |
+| `kenny test [args...]` | Build the project's test suite (RSpec, Rails, Minitest) and run it; see [Run your tests](#run-your-tests) |
 | `-I dir` | Add a load path (not needed when there is a `Gemfile.lock`) |
 | `--ext dir` | Compile one of your own C extensions into the binary |
 | `--embed dir` / `--no-embed` | Choose which directory gets embedded in the binary, or turn embedding off |
@@ -142,6 +145,95 @@ own files are read from disk instead, so edits show up; `KENNY_LIVE_FILES=1` tur
 anywhere, `=0` off. The gems' files always come from the binary.
 </details>
 
+## Run your tests
+
+`kenny test`, in a project's directory, builds its test suite into one binary and runs it. The
+binary starts with the program the project's own test command runs under CRuby, so arguments,
+output and exit status are that command's:
+
+| Project | `kenny test` stands in for | Arguments |
+|---|---|---|
+| `spec/` with rspec-core in the lock file (or a `.rspec`) | `bundle exec rspec` | RSpec's: paths, `file:line`, `-e`, `--seed`, `--format` ... |
+| `test/` in a Rails application | `bin/rails test` | Rails': paths, `file:line`, `-n`, `--fail-fast`, `-e` ... |
+| `test/` anywhere else | `rake test` (Minitest, each `test_*.rb` / `*_test.rb` required) | Files, directories or globs, then Minitest's options |
+
+```sh
+kenny test                              # the whole suite
+kenny test spec/models --seed 1234      # arguments go to the test framework
+kenny test -o tmp/tests && tmp/tests spec/models   # build once, run many times
+```
+
+`--rspec`, `--rails` and `--minitest` choose the framework when the project has both
+directories. Every file under `spec/` or `test/` and `lib/` is compiled in (`-I dir` adds
+more), with the gems of every group but `development` (`BUNDLE_WITHOUT` overrides that). The
+binary runs in the project's directory and reads fixtures, the database and other data from
+there. For the same order as a CRuby run, pass the same `--seed`.
+
+**A kept binary follows the project.** When a test binary starts it compares the project's
+own files (those under `spec/` or `test/`, `lib/`, `app/`, `config/` ...) with what it was
+built from, and compiles the ones that changed when they are required; new files are found as
+under CRuby, and a file that is gone raises `LoadError`. So `kenny test -o tmp/tests` has to
+be run again only when the gems change (`Gemfile.lock`), Kenny or the Ruby version does, not
+for every edit: on `examples/blog8` that is 71 seconds saved per run, and the run with two
+files changed takes as long as with none. The binary holds absolute paths: run it in the
+directory it was built in. `KENNY_VERBOSE=1` lists the files it compiles.
+
+On the examples tried, the output is CRuby's byte for byte but for the run times: RSpec's
+progress, documentation, JSON and JUnit formatters, Minitest's reporter with `-v`, and
+`bin/rails test` on `examples/blog8` with tests added (`file:line`, `-n`, `--fail-fast`, `-b`,
+`--defer-output`, a missing file, `--help`). `tests/test_cmd` holds two of those suites. What
+can still differ is listed in [docs/LANGUAGE.md](docs/LANGUAGE.md): backtraces have no frames
+for built-in methods (`--backtrace` shows more under CRuby), and error messages have no
+`^^^^` line.
+
+**In CI.** [docs/CI.md](docs/CI.md) shows how to run a suite under Kenny next to its CRuby
+run and compare the two test by test with `tools/test-diff.rb` (RSpec JSON, JUnit XML or the
+plain output): a shadow job first, with CRuby still deciding.
+
+## Check a project
+
+`kenny check`, in a project's directory (or `kenny check dir`), reads its Ruby files and those
+of the gems in its `Gemfile.lock` and lists every use of a feature Kenny leaves out
+([docs/LANGUAGE.md](docs/LANGUAGE.md), rule 2). Nothing is compiled: Discourse's 7,000 files
+and 271 gems take 3 seconds.
+
+```
+$ kenny check                 # tests/check/project
+Rakefile:2: [raises] Ractor doesn't exist under Kenny (NameError)
+app/tracer.rb:3: [raises] TracePoint doesn't exist under Kenny (NameError)
+lib/legacy.rb:2: [differs] assigning $, has no effect: Array#join and print don't use it
+lib/numbers.rb:11: [build] flip-flops are not supported
+...
+6 files, 5 with findings: 1 build, 6 raises, 5 differs
+
+$ kenny check                 # examples/blog8 with a test suite
+39 files: nothing Kenny leaves out is used
+
+99 gems (5213 files, without the groups development). These use something Kenny leaves out, in code that may never run:
+  concurrent-ruby 1.3.8: ObjectSpace.each_object
+  actionview 8.1.4.1: RubyVM (3)
+  bootsnap 1.26.0: RubyVM (2)
+  ...
+```
+
+| Kind | Meaning | What is found |
+|---|---|---|
+| `build` | The compiler rejects it | Flip-flops, `END`, `callcc`, `set_trace_func`, a bare regex matched against `$_`, syntax errors |
+| `raises` | Raises when reached | `TracePoint`, `Ractor`, `RubyVM::...`, `ObjectSpace.each_object` of anything but `Class` / `Module`, `ObjectSpace._id2ref`, `trace_var`, `Fiber.set_scheduler`, `require` of `objspace` / `fiddle` / `pty`, `def` of an inlined Integer or Float operator, `FFI::Library` |
+| `differs` | Runs, with another result than under CRuby | Assigning `$,` or `$;`, `local_variable_set`, an `eval`'d string that assigns a local of the code around it, `encode` / `force_encoding` with an encoding Kenny has no Strings in, a non-UTF-8 source encoding, an inlined operator refined or redefined with `define_method` |
+
+A use behind `defined?(TracePoint)` or `const_defined?` in the same file, and a `require`
+inside `begin ... rescue LoadError`, are taken to be optional and not listed. The exit status is
+1 when the project's own files have findings. Gems get one line each (`--gems` lists every
+place, `--no-gems` skips them) and don't change the exit status: most of what they use this way
+is never reached, or sits behind a check in another file. Their C extensions are listed too;
+the build compiles them and names any it has to leave out.
+
+The check reads syntax, so it can't see a feature reached through `send` or `const_get` with a
+computed name, a C extension that doesn't compile, or code that is only correct under CRuby's
+global lock. It says where a project will not work; that it does work is what
+[running its tests](#run-your-tests) under both and comparing shows.
+
 ## Ruby versions and gems
 
 Kenny supports **Ruby 3.4 and Ruby 4.0** (the repository's `.ruby-version` is 3.4.13) and builds
@@ -162,7 +254,7 @@ version prints a warning: the program gets that Ruby's libraries but behaves as 
 `kenny build` resolves the locked gems itself from the installed gem directories (`BUNDLE_PATH`'s
 first, from the environment or the app's `.bundle/config`, then that Ruby's, `GEM_HOME`/`GEM_PATH`,
 `~/.gem`, rvm, rbenv, rv) and compiles them in. Groups listed in
-`BUNDLE_WITHOUT` (default `development:test`) are left out, and `require "bundler/setup"` /
+`BUNDLE_WITHOUT` (default `development:test`; `development` for `kenny test`) are left out, and `require "bundler/setup"` /
 `Bundler.require(*Rails.groups)` work in the binary. Without a lock file, `-I` adds load paths:
 `tools/gem-paths.rb NAME VERSION` prints the `-I` flags for an installed gem and its
 dependencies. Every file in those directories is compiled into the binary.
@@ -511,6 +603,10 @@ name, pattern matching's `in` ...), a space or comment can still get another sta
 | `tests/run.sh 4.0` | Against an installed Ruby 4.0 (a test's `.4.0.out` holds what 4.0 prints differently) |
 | | On Linux a test's `.linux.out` (or `.4.0.linux.out`) holds what CRuby prints there: other errno numbers, `Fcntl` constants and libm digits ([tools/linux/Dockerfile](tools/linux/Dockerfile) runs the suite in a container) |
 | CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) | `tests/run.sh` on Linux x86-64 and arm64 and on macOS, against Ruby 3.4 and 4.0; on Linux also with a runtime built without frame pointers |
+| | `kenny test` on the suites in `tests/test_cmd`: output and exit status against CRuby's (`tests/test_cmd/expected.sh` writes them) |
+| | `tools/test-diff.rb` on fixture results (`tests/test_cmd/diff`) and on the RSpec suite's results from CRuby and Kenny |
+| | A test binary run after the project's files changed (`tests/test_cmd/rspec_changes`): CRuby's results for the files as they are |
+| | `kenny check` on a project that uses what Kenny leaves out (`tests/check`), and on the RSpec suite's gems |
 | `tests/gems/run.sh [gem ...]` | Gems, under CRuby and Kenny |
 | `tests/server/run.sh [pattern]` | The HTTP server: a test app's binary started with different settings, driven over raw sockets by a CRuby script (~20 s) |
 | `bench/run.sh` | The benchmarks (`RUBY=/path/to/ruby`, `RUBY_OPTS=--yjit`) |
@@ -525,7 +621,8 @@ Environment variables read by `kenny build` or by compiled programs.
 | Variable | Effect |
 |---|---|
 | `KENNY_RUBY` | The Ruby to build against (see [Ruby versions](#ruby-versions-and-gems)) |
-| `BUNDLE_WITHOUT` | Gem groups to leave out (default `development:test`) |
+| `BUNDLE_WITHOUT` | Gem groups to leave out (default `development:test`, for `kenny test` `development`) |
+| `KENNY_VERBOSE=1` | `kenny test` prints the build's warnings before it runs the suite (as `-o` does); a test binary lists the project's files that changed since it was built |
 | `KENNY_PRECOMPILE` | `1` forces the build-time asset precompile, `0` skips it |
 | `KENNY_NO_GEM_EXTS=1` | Leave out all gems' C extensions |
 | `KENNY_STACK_MAPS` | At build time: `0` leaves the stack maps out of the binary; `stats` reports their size (about a fifth of the blog example's binary; keeping values in their slots across calls costs 0–4% in `bench/`, about 3% in `mandelbrot.rb`) |

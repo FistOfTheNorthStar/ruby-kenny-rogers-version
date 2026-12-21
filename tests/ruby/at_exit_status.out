@@ -1,0 +1,47 @@
+handler exits 3: 3
+handler exits false: 1
+handler exits true after exit 4: 0
+tests/ruby/at_exit_status.rb:25:in 'block (2 levels) in <main>': boom (RuntimeError)
+handler raises: 1
+handler
+exit 4, quiet handler: 4
+last handler to exit wins: 3
+tests/ruby/at_exit_status.rb:28:in 'block (2 levels) in <main>': boom (RuntimeError)
+raise, then exit 3: 3
+tests/ruby/at_exit_status.rb:29:in 'block (2 levels) in <main>': boom (RuntimeError)
+exit 3, then raise: 1
+nested handler exits 7: 7
+aborted
+abort in a handler: 1
+tests/ruby/at_exit_status.rb:32:in 'block in <main>': main (RuntimeError)
+program raises, handler exits 0: 0
+tests/ruby/at_exit_status.rb:33:in 'block in <main>': main (RuntimeError)
+program raises, handler quiet: 1
+#<SystemExit: exit>
+2
+$! after exit 2: 2
+#<ArgumentError: bad>
+tests/ruby/at_exit_status.rb:35:in 'block in <main>': bad (ArgumentError)
+$! after raise: 1
+nil
+$! after a normal end: 0
+#<RuntimeError: first>
+tests/ruby/at_exit_status.rb:37:in 'block (2 levels) in <main>': first (RuntimeError)
+$! after an earlier handler raised: 1
+#<SystemExit: exit>
+$! after an earlier handler exited: 6
+minitest's autorun shape: 1
+autorun shape, program failed: 2
+handler
+tests/ruby/at_exit_status.rb:54:in 'block in <main>': main (RuntimeError)
+handlers run before the report: 1
+tests/ruby/at_exit_status.rb:55:in 'block (2 levels) in <main>': handler (RuntimeError)
+tests/ruby/at_exit_status.rb:55:in 'block in <main>': main (RuntimeError)
+a handler's report leaves out the program's exception: 1
+tests/ruby/at_exit_status.rb:56:in 'block (2 levels) in <main>': first (RuntimeError)
+tests/ruby/at_exit_status.rb:56:in 'block (2 levels) in <main>': second (RuntimeError)
+and an earlier handler's: 1
+tests/ruby/at_exit_status.rb:57:in 'block (2 levels) in <main>': b (RuntimeError)
+tests/ruby/at_exit_status.rb:57:in 'block (2 levels) in <main>': a (RuntimeError)
+tests/ruby/at_exit_status.rb:57:in 'block in <main>': main (RuntimeError)
+but not a cause from inside the handler: 1

@@ -1,0 +1,8 @@
+The files of tests/test_cmd/rspec as a later commit has them: copied over a copy of that project
+after its test binary is built (tests/run.sh), to check that the binary runs the files as
+they are now.
+
+  lib/cart.rb          changed: `total` counts a coupon, `cheapest` no longer raises
+  lib/coupon.rb        new
+  spec/cart_spec.rb    changed: one more example group
+  spec/coupon_spec.rb  new

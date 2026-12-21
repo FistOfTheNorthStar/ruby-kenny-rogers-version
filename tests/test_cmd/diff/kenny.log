@@ -1,0 +1,13 @@
+Run options: --seed 4
+
+# Running:
+
+..FE
+
+Finished in 0.009s, 400.5 runs/s, 500.1 assertions/s.
+
+Error:
+PostTest#test_saves:
+NameError: uninitialized constant TracePoint
+
+4 runs, 4 assertions, 1 failures, 1 errors, 0 skips

@@ -67,6 +67,20 @@ module Gem
     def ruby = "kenny"
     def try_activate(_path) = false
     def suffixes = ["", ".rb"]
+    # Files matching `glob` (as written, or with .rb) in the load path, then in the loaded
+    # gems' require paths: how minitest 5 finds its plugins ("minitest/*_plugin.rb").
+    def find_files(glob, check_load_path = true)
+      files = check_load_path ? find_files_from_load_path(glob) : []
+      loaded_specs.each_value do |spec|
+        files.concat(glob_files_in_dirs(glob, spec.full_require_paths)) if spec.respond_to?(:full_require_paths)
+      end
+      files.uniq
+    end
+    alias_method :find_latest_files, :find_files
+    def find_files_from_load_path(glob) = glob_files_in_dirs(glob, $LOAD_PATH)
+    def glob_files_in_dirs(glob, dirs)
+      dirs.flat_map { |dir| Dir.glob("#{glob}{,.rb}", base: dir.to_s).map { |f| File.expand_path(f, dir.to_s) } }.select { |f| File.file?(f) }
+    end
 
     # (Gem::Specification#date, #to_ruby)
     def source_date_epoch_string

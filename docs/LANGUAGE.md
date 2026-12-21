@@ -6,10 +6,16 @@ Kenny compiles Ruby ahead of time to a single native binary, like Go.
 
 - **No new syntax, keywords or core APIs.** Every valid Kenny program is a valid Ruby program
   and behaves the same under CRuby (except where noted below).
-- Features we drop are **compile errors with a clear message** in your code, never silent
-  differences. In dependencies (files found via `-I` load paths, gems, the stdlib) they are build
-  warnings instead, and raise `NotImplementedError` only if that code path actually runs — so a
-  gem whose debug page uses `binding` still compiles.
+- Dropped syntax and the calls that go with it (flip-flop, `END`, `callcc`, `set_trace_func`) are
+  **compile errors with a clear message** in your code. In dependencies (files found via `-I`
+  load paths, gems, the stdlib) they are build warnings instead, and raise `NotImplementedError`
+  only if that code path actually runs. The other dropped features are found when the program
+  runs: most raise there (`TracePoint` is an unknown constant, `def +` in `Integer` raises
+  `NotImplementedError`), and four run with another result (`$,` / `$;`, a local assigned
+  through a `Binding` or an `eval`'d string, an operator of Integer or Float redefined with
+  `define_method` or a refinement, a String in an encoding Kenny has none in). `kenny check`
+  lists all of them for a project and its gems before anything is built (README,
+  "Check a project").
 - Syntax is parsed by Prism, Ruby's official parser, so the grammar is exactly Ruby's: the
   newest one, so a build against Ruby 3.4 also accepts 4.0's syntax (a line starting with `&&`
   or `||` continuing the one before).
@@ -25,7 +31,7 @@ Kenny compiles Ruby ahead of time to a single native binary, like Go.
 | Redefining Integer and Float operators (`Integer#+`, `Float#<`, `Integer#&`, ...: `+ - * / % < <= > >= == != & \| ^`) | Lets arithmetic and comparisons compile inline, on unboxed values, with no guards |
 | `ObjectSpace.each_object` (except for `Class`/`Module`), `ObjectSpace._id2ref` | Heap doesn't need to be walkable; GC can move objects. Classes are tracked anyway, so `each_object(Class)` works |
 | `TracePoint`, `set_trace_func` | No hooks on every call/line (a debug build flag replaces them) |
-| String encodings other than UTF-8, ASCII-8BIT (binary), US-ASCII | Strings skip per-operation encoding checks. CRuby's other encodings exist as `Encoding` objects (every constant, `Encoding.find`, `list`, `aliases`, `dummy?`) so code that compares against them or looks them up runs. `String#encode` converts between UTF-8, UTF-16/32 (LE, BE, with a BOM), US-ASCII, binary, ISO-8859-1 and Windows-1252 (ASCII-only text to and from any ASCII-compatible encoding; other text raises `NotImplementedError`). A String in one of those other encodings (from `encode` or `force_encoding`) reports it from `encoding`, `encode` and `valid_encoding?`, but its other methods see bytes, as a binary String's do (`length` of a UTF-16 String is its byte count) |
+| String encodings other than UTF-8, ASCII-8BIT (binary), US-ASCII | Strings skip per-operation encoding checks. CRuby's other encodings exist as `Encoding` objects (every constant, `Encoding.find`, `list`, `aliases`, `dummy?`) so code that compares against them or looks them up runs. `String#encode` converts between UTF-8, UTF-16/32 (LE, BE, with a BOM), US-ASCII, binary, ISO-8859-1 and Windows-1252 (ASCII-only text to and from any ASCII-compatible encoding; other text raises `Encoding::UndefinedConversionError`). A String in one of those other encodings (from `encode` or `force_encoding`) reports it from `encoding`, `encode` and `valid_encoding?`, but its other methods see bytes, as a binary String's do (`length` of a UTF-16 String is its byte count) |
 | `require` / `autoload` of a library by name (searched on `$LOAD_PATH`) that wasn't compiled in | Whole program is compiled together. `load` of a file, `require` of an absolute path, and `require` through a `$LOAD_PATH` directory the program added (when it mentions `$LOAD_PATH` and a literal `require` wasn't found at build time), that is new or changed since the build are compiled at runtime by the embedded JIT (Rails' code reloading in development) |
 | Calling C functions through FFI (`ffi` gem) | A Kenny binary doesn't load shared libraries (C extensions are compiled in: those of the gems in Gemfile.lock, and `--ext dir`). FFI declarations still work, so a gem that binds a C library loads; calling a bound function raises `NotImplementedError`. As with the ffi gem, `ffi_lib` raises `LoadError` when the library isn't installed. The `sassc` gem (libsass through FFI) is replaced by a native Sass compiler. So are two C extensions that embed a library a Kenny binary can't link: `mini_racer` (V8) runs on the JavaScript engine ExecJS uses (QuickJS), where an `attach`ed function throws when called (JavaScript can't call back into Ruby) and `timeout:`/`max_memory:` aren't enforced; `mini_suffix` (libpsl) runs on the `public_suffix` gem |
 | `Thread#raise` / `Thread#kill` landing at arbitrary instructions | Delivered only at safe points (calls, loop back-edges, IO) |
@@ -83,7 +89,8 @@ loaded after `setup`, as in CRuby. The differences:
   `object_id` and the default `hash` are derived from the address, and an object whose
   `object_id` or identity hash was ever taken is never moved.
 - **Gems are resolved at build time.** With a `Gemfile.lock`, `kenny build` compiles the locked
-  gems of the groups not in `BUNDLE_WITHOUT` (default `development:test`); in the binary,
+  gems of the groups not in `BUNDLE_WITHOUT` (default `development:test`; `kenny test` leaves
+  out only `development`); in the binary,
   `require "bundler/setup"` and `Bundler.require(*groups)` use that build-time resolution.
   Application servers in the Gemfile (Puma, Unicorn, ...) are left out: the binary is the
   server. `require "bootsnap/setup"` does nothing (there is nothing to cache).
