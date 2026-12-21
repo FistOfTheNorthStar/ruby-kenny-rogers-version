@@ -2149,9 +2149,11 @@ pub(crate) fn approx_sp() -> usize {
 #[inline(always)]
 pub fn args_on_stack(args: &[V]) -> bool {
     // (above this frame: in a caller's; the frame pointer, as a local's address would cost
-    // every caller a stack slot)
+    // every caller a stack slot. In a runtime without frame pointers that register holds
+    // anything: the stack pointer then)
     let p = args.as_ptr() as usize;
-    args.is_empty() || (p >= crate::stackmap::frame_pointer() && p < pst().heap.stack_base)
+    let low = if crate::stackmap::FRAME_POINTERS { crate::stackmap::frame_pointer() } else { crate::stackmap::stack_pointer() };
+    args.is_empty() || (p >= low && p < pst().heap.stack_base)
 }
 /// `f` with a copy of `args` on this frame (a rooted buffer if there are many).
 #[inline(never)]

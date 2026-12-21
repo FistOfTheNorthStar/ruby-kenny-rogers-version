@@ -2,7 +2,8 @@
 //! of each native frame is found from the unwind tables that the binary and its libraries
 //! carry (`.eh_frame`, through the search table in `.eh_frame_hdr`); compiled frames keep
 //! their frame records as ever. The collector's stack walks (stackmap.rs `frames_of`) use it
-//! in a runtime built without frame pointers, or with KENNY_GC_PRECISE=2.
+//! in a runtime built without frame pointers, or with KENNY_GC_PRECISE=2, and so do
+//! backtraces in such a runtime (backtrace.rs).
 //!
 //! Every stack a collection looks at is stopped at a call (a safepoint, a blocking call, a
 //! thread switch), so the table row at each return address is all it takes: no prologue or
@@ -180,8 +181,14 @@ thread_local!(static STOP: std::cell::Cell<(&'static str, usize)> = const { std:
 
 /// Walk the frames of the stack stopped at `at`, up to `hi`: `f(ret, sp, fp)` for each frame,
 /// innermost first, with its return address and its caller's stack and frame pointer at that
-/// call. Returns whether the walk got to the top of the stack.
-pub fn walk(at: Here, hi: usize, mut f: impl FnMut(usize, usize, usize)) -> bool {
+/// call, until it returns false. Returns whether the walk got to the top of the stack (or was
+/// told to stop).
+pub fn walk(at: Here, hi: usize, f: impl FnMut(usize, usize, usize) -> bool) -> bool {
+    walk_in(&crate::backtrace::compiled(), at, hi, f)
+}
+
+/// `walk`, for a caller that holds the table of compiled functions already.
+pub fn walk_in(compiled: &crate::backtrace::Compiled, at: Here, hi: usize, mut f: impl FnMut(usize, usize, usize) -> bool) -> bool {
     let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_none() {
         load(&mut g);
@@ -194,7 +201,6 @@ pub fn walk(at: Here, hi: usize, mut f: impl FnMut(usize, usize, usize)) -> bool
         return false;
     }
     let read = |a: usize| (a >= lo && a % 8 == 0 && a.checked_add(8).is_some_and(|e| e <= hi)).then(|| unsafe { *(a as *const usize) });
-    let compiled = crate::backtrace::compiled();
     for n in 0..1_000_000 {
         let broken = |why: &'static str| {
             STOP.with(|s| s.set((why, pc)));
@@ -242,8 +248,7 @@ pub fn walk(at: Here, hi: usize, mut f: impl FnMut(usize, usize, usize)) -> bool
             // (only the innermost frame can take no stack)
             return broken("a frame that takes no stack");
         }
-        f(ret, cfa, caller_fp);
-        if cfa >= hi {
+        if !f(ret, cfa, caller_fp) || cfa >= hi {
             return true;
         }
         (pc, sp, fp) = (ret, cfa, caller_fp);
@@ -255,7 +260,8 @@ pub fn walk(at: Here, hi: usize, mut f: impl FnMut(usize, usize, usize)) -> bool
 pub fn return_address(at: Here, hi: usize) -> Option<usize> {
     let mut first = None;
     walk(at, hi, |ret, _, _| {
-        first.get_or_insert(ret);
+        first = Some(ret);
+        false
     });
     first
 }

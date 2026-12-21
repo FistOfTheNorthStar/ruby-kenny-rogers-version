@@ -69,3 +69,10 @@ jobs:
         run: cargo build --release
       - name: Test
         run: KENNY_RUBY="$(command -v ruby)" tests/run.sh
+      - name: Why compactions were refused
+        if: failure()
+        run: |
+          for t in sqlite_threads compaction_unwind compaction_audited; do
+            echo "== $t"
+            KENNY_GC_COMPACT_STATS=2 target/release/kenny run tests/ruby/$t.rb 2>&1 | grep -a '^\[gc\]\|^\[compact' | cut -c1-1500 | sort | uniq -c | sort -rn | head -12
+          done

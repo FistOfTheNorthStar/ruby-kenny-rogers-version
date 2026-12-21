@@ -209,7 +209,10 @@ pub fn frames_of(s: &Stack, f: impl FnMut(usize, usize, usize)) -> bool {
 fn frames_by(how: Frames, s: &Stack, mut f: impl FnMut(usize, usize, usize)) -> bool {
     #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     if how == Frames::Unwind {
-        return crate::unwind::walk(s.at, s.hi, f);
+        return crate::unwind::walk(s.at, s.hi, |ret, sp, fp| {
+            f(ret, sp, fp);
+            true
+        });
     }
     let _ = how;
     let mut last = 0;

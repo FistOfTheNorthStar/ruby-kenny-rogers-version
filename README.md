@@ -430,7 +430,9 @@ locals), so `ERB#result(binding)` works.
   `Method`/`UnboundMethod`, `Module#dup`, `Rational`/`Complex`.
 - **Backtraces:** full `caller`, `caller_locations` and `Exception#backtrace`, at no cost to
   running code: compiled code keeps frame pointers and the binary carries a table of each
-  call's source line, so a backtrace is a walk of the native stack, taken only when needed.
+  call's source line, so a backtrace is a walk of the native stack, taken only when needed
+  (through the runtime's frames by their frame pointers too, or by its unwind tables in a
+  Linux runtime built without them).
 </details>
 
 <details>
