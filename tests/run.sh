@@ -73,7 +73,7 @@ done
 . tests/test_cmd/mask.sh
 for d in tests/test_cmd/*/; do
   [ -f "${d}args" ] || continue
-  got=$(cd "$d" && { ../../../target/release/kenny test $(cat args) 2>&1; echo "exit $?"; } | sed "$mask")
+  got=$(cd "$d" && { ../../../target/release/kenny test $(cat args) 2>&1; echo "exit $?"; } | sed "$mask" | sed "$(mask_dir)")
   if [ "$got" = "$(cat "${d}expected.out")" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL ${d}"; printf '%s\n' "$got" | diff "${d}expected.out" - | head -20; fi
 done
 # tools/test-diff.rb, which compares a CRuby run with a Kenny run test by test: on fixture

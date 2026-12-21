@@ -66,8 +66,8 @@ CartTest#test_wrong_raise [test/cart_test.rb:11]:
 Class: <ArgumentError>
 Message: <"qty must be positive">
 ---Backtrace---
-/Users/kaarlekuvik/Projects/ruby-kenny-rogers-version/tests/test_cmd/minitest/lib/cart.rb:6:in 'Cart#add'
-/Users/kaarlekuvik/Projects/ruby-kenny-rogers-version/tests/test_cmd/minitest/test/cart_test.rb:11:in 'block in CartTest#test_wrong_raise'
+lib/cart.rb:6:in 'Cart#add'
+test/cart_test.rb:11:in 'block in CartTest#test_wrong_raise'
 ---------------
 
   6) Error:

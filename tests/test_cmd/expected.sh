@@ -7,6 +7,6 @@ cd "$(dirname "$0")"
 . ./mask.sh
 for d in */; do
   [ -f "${d}args" ] || continue
-  (cd "$d" && { eval "$(cat cruby) $(cat args)" 2>&1; echo "exit $?"; } | sed "$mask" > expected.out)
+  (cd "$d" && { eval "$(cat cruby) $(cat args)" 2>&1; echo "exit $?"; } | sed "$mask" | sed "$(mask_dir)" > expected.out)
   echo "${d}expected.out: $(tail -1 "${d}expected.out")"
 done
