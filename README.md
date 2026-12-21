@@ -597,7 +597,10 @@ An uncaught exception and a failed request always print the full backtrace.
    holds 55-80 MB for 31-42 MB in use, and mimalloc's heap from before the switch stays ~39 MB
    resident. `MallocMaxMagazines` and `MallocAggressiveMadvise` change nothing,
    `MallocSpaceEfficient=1` halves the requests served, and `KENNY_MALLOC=system` saves ~3 MB
-   on 12 cores but serves ~5% fewer requests on one. Open: `KENNY_SERVER_THREADS=0` served
+   on 12 cores but serves ~5% fewer requests on one. Asking the allocators for memory back
+   during the load changes nothing either: `malloc_zone_pressure_relief` after each background
+   sweep returns 0 bytes every time, and `mi_collect` on each core after every collection,
+   forced or not, leaves the peak where it was. Open: `KENNY_SERVER_THREADS=0` served
    11-12k req/s against ~9.5k for the default on 12 cores at the same memory, with requests
    that never block; check it with slow requests before changing the default
    ([#43](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/43))
