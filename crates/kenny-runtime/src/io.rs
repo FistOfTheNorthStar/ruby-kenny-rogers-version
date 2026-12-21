@@ -1116,6 +1116,7 @@ impl IoState {
         let r = if self.wbusy.load(std::sync::atomic::Ordering::Acquire) { Ok(()) } else { self.flush_raw() };
         self.close_fds();
         unregister(self);
+        self.drop_buffers();
         if self.pid > 0 {
             let pid = self.pid;
             self.pid = 0;
@@ -1142,6 +1143,22 @@ impl IoState {
             return Ok(crate::vfs::stat(e));
         }
         do_fstat(if self.std != 0 { self.std as i32 } else { self.fd })
+    }
+    /// A closed IO's buffers go now, not when the object is collected: the read buffer is
+    /// 64 KB or more, and a program that opens and closes many files between two
+    /// collections (tzinfo loading every time zone as Rails boots) held one for each.
+    /// (One that another thread is in the middle of using stays until then.)
+    fn drop_buffers(&mut self) {
+        use std::sync::atomic::Ordering;
+        if self.rbusy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+            self.rbuf = Vec::new();
+            self.rpos = 0;
+            self.rbusy.store(false, Ordering::Release);
+        }
+        if self.wbusy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+            self.wbuf = Vec::new();
+            self.wbusy.store(false, Ordering::Release);
+        }
     }
     fn close_fds(&mut self) {
         self.closed = true;

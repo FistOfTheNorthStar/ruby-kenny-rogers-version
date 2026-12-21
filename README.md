@@ -583,11 +583,11 @@ name, pattern matching's `in` ...), a space or comment can still get another sta
   (0 of 13 before). A frame without unwind information (a C library built without the
   tables) has its stack scanned word by word for native frames, like a stack whose
   frame-pointer chain breaks, and that rarely lets a collection compact.
-- Memory: serving on 12 cores takes about 1.6x the memory of one (the blog on macOS: ~219 MB,
-  one core ~139 MB). The young generation grows with the number of cores (up to 4 times, so
-  that the pauses that stop every core are fewer), and so does what the allocator keeps per
-  thread; `KENNY_GC_YOUNG_SCALE=2` brings it to ~200 MB for ~10% fewer requests served, and
-  `KENNY_GC_YOUNG_SCALE=1` to ~1.3x for 10-15% fewer. Still
+- Memory: serving on 12 cores takes about 1.55x the memory of one (the blog on macOS: ~207 MB,
+  one core ~134 MB). With several cores the young generation is 4 times the size (so
+  that the pauses that stop every core are fewer), and the allocator keeps more;
+  `KENNY_GC_YOUNG_SCALE=3` takes ~10 MB off for 4-7% fewer requests served, `2` ~25 MB for
+  6-13% fewer, and `1` brings it to ~1.3x (~172 MB) for ~18% fewer. Still
   far less than 12 Puma workers. On Linux (aarch64, 12 cores) the blog peaks at ~350 MB with
   mimalloc, the default, and ~255 MB with glibc's malloc (`KENNY_MALLOC=system`), which serves
   about 30% fewer requests; one core takes ~190 MB.
@@ -610,6 +610,7 @@ name, pattern matching's `in` ...), a space or comment can still get another sta
 | `tests/gems/run.sh [gem ...]` | Gems, under CRuby and Kenny |
 | `tests/server/run.sh [pattern]` | The HTTP server: a test app's binary started with different settings, driven over raw sockets by a CRuby script (~20 s) |
 | `bench/run.sh` | The benchmarks (`RUBY=/path/to/ruby`, `RUBY_OPTS=--yjit`) |
+| `ruby bench/server_memory.rb [NAME:KEY=VALUE,...]` | Peak memory and requests per second of a compiled server (the blog by default) on 1 and 12 cores: medians of interleaved runs, for the build as it is and for each variant named (environment settings, or `BIN=` another build's binary). `--help` lists the options; the blog needs its database and assets ([examples/blog8](examples/blog8/README.md)) |
 
 ## Configuration
 
@@ -693,20 +694,32 @@ An uncaught exception and a failed request always print the full backtrace.
 
 ## Roadmap
 
-1. Memory on many cores: serving on 12 takes about 1.6x the memory of one; bring it closer to
-   one core's without the throughput `KENNY_GC_YOUNG_SCALE=1` gives up. Measured on macOS with
-   the blog (peak RSS after 40,000 requests): ~139 MB on 1 core, ~165 on 2, ~203 on 4, ~219
-   on 12, so most of the gap opens as soon as several cores run. Of the 12-core excess, about
-   20 MB is the larger young generation; the rest is the allocators: the system allocator
-   holds 55-80 MB for 31-42 MB in use, and mimalloc's heap from before the switch stays ~39 MB
-   resident. `MallocMaxMagazines` and `MallocAggressiveMadvise` change nothing,
-   `MallocSpaceEfficient=1` halves the requests served, and `KENNY_MALLOC=system` saves ~3 MB
-   on 12 cores but serves ~5% fewer requests on one. Asking the allocators for memory back
-   during the load changes nothing either: `malloc_zone_pressure_relief` after each background
-   sweep returns 0 bytes every time, and `mi_collect` on each core after every collection,
-   forced or not, leaves the peak where it was. Open: `KENNY_SERVER_THREADS=0` served
-   11-12k req/s against ~9.5k for the default on 12 cores at the same memory, with requests
-   that never block; check it with slow requests before changing the default
+1. Memory on many cores: serving on 12 takes about 1.55x the memory of one; bring it closer
+   to one core's without the throughput a smaller young generation gives up. Measured on
+   macOS with the blog (`ruby bench/server_memory.rb`: peak RSS over 40,000 requests): ~134 MB
+   on 1 core, ~189 on 2, ~194 on 4, ~207 on 12. The gap opens with the second core, not per
+   core: from two cores up the young generation is 4 times one core's (the multiplier counts
+   the spare OS threads that take over from a blocked one, so two cores get 4, not 2), and
+   30 MB of it is there after boot, before any request (~153 MB against ~123). Of the
+   12-core excess about 20 MB is the young generation's pages; the rest is the allocators:
+   the system allocator holds ~65 MB for ~31 MB in use, and mimalloc's heap from before the
+   switch stays ~39 MB resident. A collection costs 1-2 ms of serving on 12 cores (its
+   pause is under 1 ms), which is what `KENNY_GC_YOUNG_SCALE` trades for memory.
+   What was a leak: a closed file kept its 64 KB read buffer until the object was collected,
+   and Rails opens some 600 time zone files as it boots (11 MB of the 12-core peak, 6 MB of
+   one core's, gone). What changes nothing: `MallocMaxMagazines`, `MallocAggressiveMadvise`,
+   asking the allocators for memory back (`malloc_zone_pressure_relief` after each background
+   sweep returns 0 bytes; `mi_collect` on each core after every collection), sweeping on the
+   allocating threads (`KENNY_GC_LAZY=1`: 2% more memory, 2% fewer requests), and an
+   allocator of our own for blocks up to 4 KB or 64 KB whose free blocks belong to no thread
+   (memory moves out of the system allocator one for one; ~9 MB more in all).
+   `MallocSpaceEfficient=1` halves the requests served, `KENNY_MALLOC=system` saves ~3 MB on
+   12 cores but serves ~5% fewer requests on one, and mimalloc throughout takes ~280 MB.
+   Open: what boot leaves behind on several cores (the 30 MB above; a young generation
+   scaled by the threads that allocate, not by how many there are, takes 9 MB off it,
+   but nothing off the peak under load); and `KENNY_SERVER_THREADS=0`
+   served 11-12k req/s against ~9.5k for the default on 12 cores at the same memory, with
+   requests that never block: check it with slow requests before changing the default
    ([#43](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/43))
 2. OpenSSL: no DSA, DH or X25519 keys
    ([#51](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/51))
