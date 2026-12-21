@@ -818,6 +818,7 @@ dependencies = [
  "ecdsa",
  "elliptic-curve",
  "flate2",
+ "gimli",
  "grass_compiler",
  "html5ever",
  "httparse",

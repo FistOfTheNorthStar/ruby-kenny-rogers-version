@@ -1115,10 +1115,9 @@ impl<M: Module> Compiler<M> {
             }
             calls.push((cs.ret_addr, loc));
         }
-        // (a function with no calls is listed when it has a definition line, for source_location)
-        if calls.is_empty() && def_line == 0 {
-            return;
-        }
+        // (a function with no calls is a frame of no backtrace, and one with a definition line
+        // is listed for source_location; listed either way, as `record_code` says)
+        let exact = calls.is_empty() && def_line == 0;
         let mut l = label.as_bytes().to_vec();
         l.push(0);
         let label = self.str_offset(&l) as u32;
@@ -1126,7 +1125,15 @@ impl<M: Module> Compiler<M> {
         f.push(0);
         let file = self.str_offset(&f) as u32;
         let size = code.buffer.data().len() as u32;
-        self.debug_fns.push(DebugFn { id, size, label, file, calls, exact: false, def_line });
+        self.debug_fns.push(DebugFn { id, size, label, file, calls, exact, def_line });
+    }
+    /// List a compiled function that is never a frame of a backtrace (a direct-call stub, an
+    /// integer copy of a method): the collector's stack walk takes a frame for compiled
+    /// code's, with a frame record, only when its function is listed (kenny-runtime
+    /// unwind.rs).
+    pub(crate) fn record_code(&mut self, id: FuncId, code: &cranelift_codegen::CompiledCode) {
+        let none = self.str_offset(&[0]) as u32;
+        self.debug_fns.push(DebugFn { id, size: code.buffer.data().len() as u32, label: none, file: none, calls: Vec::new(), exact: true, def_line: 0 });
     }
     /// True when compiling a file found via a load path (a dependency, not the app itself).
     pub(crate) fn in_dependency(&self) -> bool {
