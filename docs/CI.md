@@ -162,9 +162,11 @@ Measured on an M4 Pro with Ruby 3.4.13 (no YJIT), one process:
 | `examples/blog8`, 22 tests (bootsnap's cache warm) | 0.5 s | 1.6 s |
 
 So a suite doesn't get faster today by moving it to Kenny as it is. On the Rails application
-both parts are slower: the 170 MB binary takes 1.1 s to boot where CRuby with bootsnap takes
-0.4, and the 22 tests take 0.5 s where CRuby takes 0.1 (why hasn't been looked into). Where
-Kenny is ahead is threads: they run on all cores, so tests that are safe
+both parts are slower: the 170 MB binary takes 1.0 s to boot where CRuby with bootsnap takes
+0.4, a file of two tests takes 0.12 s where CRuby takes 0.006, and the controller tests 0.52 s
+against 0.08. Those look like costs of first use (fixtures, each template's first rendering)
+that a long suite spreads out, as activesupport's 4,000 tests do; they haven't been looked
+into further. Where Kenny is ahead is threads: they run on all cores, so tests that are safe
 to run in parallel threads (Minitest's `parallelize_me!`, Rails' `parallelize(with:
 :threads)`) scale without the cost of forked workers, where CRuby's global lock gives
 nothing. Rails' default process workers run under Kenny as under CRuby.
