@@ -176,6 +176,10 @@ can still differ is listed in [docs/LANGUAGE.md](docs/LANGUAGE.md): backtraces h
 for built-in methods (`--backtrace` shows more under CRuby), and error messages have no
 `^^^^` line.
 
+**In CI.** [docs/CI.md](docs/CI.md) shows how to run a suite under Kenny next to its CRuby
+run and compare the two test by test with `tools/test-diff.rb` (RSpec JSON, JUnit XML or the
+plain output): a shadow job first, with CRuby still deciding.
+
 ## Ruby versions and gems
 
 Kenny supports **Ruby 3.4 and Ruby 4.0** (the repository's `.ruby-version` is 3.4.13) and builds
@@ -539,6 +543,7 @@ name, pattern matching's `in` ...), a space or comment can still get another sta
 | | On Linux a test's `.linux.out` (or `.4.0.linux.out`) holds what CRuby prints there: other errno numbers, `Fcntl` constants and libm digits ([tools/linux/Dockerfile](tools/linux/Dockerfile) runs the suite in a container) |
 | CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) | `tests/run.sh` on Linux x86-64 and arm64 and on macOS, against Ruby 3.4 and 4.0 |
 | | `kenny test` on the suites in `tests/test_cmd`: output and exit status against CRuby's (`tests/test_cmd/expected.sh` writes them) |
+| | `tools/test-diff.rb` on fixture results (`tests/test_cmd/diff`) and on the RSpec suite's results from CRuby and Kenny |
 | `tests/gems/run.sh [gem ...]` | Gems, under CRuby and Kenny |
 | `tests/server/run.sh [pattern]` | The HTTP server: a test app's binary started with different settings, driven over raw sockets by a CRuby script (~20 s) |
 | `bench/run.sh` | The benchmarks (`RUBY=/path/to/ruby`, `RUBY_OPTS=--yjit`) |

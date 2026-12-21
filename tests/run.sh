@@ -76,5 +76,16 @@ for d in tests/test_cmd/*/; do
   got=$(cd "$d" && { ../../../target/release/kenny test $(cat args) 2>&1; echo "exit $?"; } | sed "$mask")
   if [ "$got" = "$(cat "${d}expected.out")" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL ${d}"; printf '%s\n' "$got" | diff "${d}expected.out" - | head -20; fi
 done
+# tools/test-diff.rb, which compares a CRuby run with a Kenny run test by test: on fixture
+# results that differ (tests/test_cmd/diff), and on the RSpec suite's JSON results from both,
+# which are the same
+got=$(sh tests/test_cmd/diff/report.sh 2>&1)
+if [ "$got" = "$(cat tests/test_cmd/diff/expected.out)" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL tests/test_cmd/diff"; printf '%s\n' "$got" | diff tests/test_cmd/diff/expected.out - | head -20; fi
+tmp=$(mktemp -d)
+(cd tests/test_cmd/rspec && unset BUNDLE_GEMFILE && bundle exec rspec --seed 5 --format json --out "$tmp/cruby.json" > /dev/null 2>&1
+ ../../../target/release/kenny test --seed 5 --format json --out "$tmp/kenny.json" > /dev/null 2>&1)
+got=$(ruby tools/test-diff.rb "$tmp/cruby.json" "$tmp/kenny.json" 2>&1 | tail -1)
+if [ "$got" = "same: every test has the same result" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL tools/test-diff.rb on tests/test_cmd/rspec"; ruby tools/test-diff.rb "$tmp/cruby.json" "$tmp/kenny.json" 2>&1 | head -20; fi
+rm -f "$tmp/cruby.json" "$tmp/kenny.json"; rmdir "$tmp"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
