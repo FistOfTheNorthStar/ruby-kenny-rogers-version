@@ -1,0 +1,7 @@
+[["apple!", "banana!", 1, true], ["banana!", nil, 1, true], ["cherry!", nil, 1, true], ["date!", "banana!", 1, true], ["elder!", "banana!", 1, true], ["fig!", "banana!", 1, true], ["grape!", "banana!", 1, true]]
+[true, 60, "d60d60", "d1d1"]
+[true, true, true]
+[["sleep-0sleep-0", "sleep-19sleep-19"], ["queue-19queue-19", ["vvv"]], "mutex-0mutex-0"]
+[["fiber0-1fiber0-1", "fiber0-2fiber0-2", "fiber0-3fiber0-3"], ["fiber1-1fiber1-1", "fiber1-2fiber1-2", "fiber1-3fiber1-3"], ["fiber2-1fiber2-1", "fiber2-2fiber2-2", "fiber2-3fiber2-3"], ["fiber3-1fiber3-1", "fiber3-2fiber3-2", "fiber3-3fiber3-3"]]
+"in-fiber-3in-fiber-3"
+[true, "in-thread-4in-thread-4"]

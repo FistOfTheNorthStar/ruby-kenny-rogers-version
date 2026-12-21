@@ -2635,6 +2635,39 @@ fn node_props(chars: &[char], mut pos: usize) -> (Option<String>, usize) {
     (anchor, start)
 }
 
+/// The anchor of a node whose properties (`&a`, `!t`, in either order) start at `pos`, and
+/// where the node itself starts: saphyr-parser 0.4 reports a node from its first property
+/// (0.2 reported the node, and `node_props` looked backwards for them).
+fn props_at(chars: &[char], mut pos: usize) -> (Option<String>, usize) {
+    let mut anchor = None;
+    for _ in 0..2 {
+        let verbatim = chars[pos..].starts_with(&['!', '<']);
+        let ends = |i: &usize| chars[*i].is_whitespace() || (!verbatim && ",[]{}".contains(chars[*i]));
+        match chars.get(pos) {
+            Some('&') => {
+                let end = (pos + 1..chars.len()).find(ends).unwrap_or(chars.len());
+                anchor = Some(chars[pos + 1..end].iter().collect());
+                pos = end;
+            }
+            Some('!') => pos = (pos + 1..chars.len()).find(ends).unwrap_or(chars.len()),
+            _ => break,
+        }
+        // blanks, line breaks and comments up to the next property or the node
+        loop {
+            while chars.get(pos).is_some_and(|c| c.is_whitespace()) {
+                pos += 1;
+            }
+            if chars.get(pos) != Some(&'#') {
+                break;
+            }
+            while chars.get(pos).is_some_and(|c| *c != '\n') {
+                pos += 1;
+            }
+        }
+    }
+    (anchor, pos)
+}
+
 /// Psych.__kn_events(yaml, path) -> [events, error]: the parse events Psych::Parser hands
 /// its handler, each [name, args, start_line, start_column, end_line, end_column], and the
 /// Psych::SyntaxError.new arguments of a parse error that stopped them (else nil).
@@ -2729,17 +2762,24 @@ fn events_of(text: &str, path: V, last: Option<usize>) -> Result<V, (usize, Stri
         let (s, e) = (pos(&span.start), pos(&span.end));
         let map = matches!(ev, Event::MappingStart(..) | Event::MappingEnd);
         let tag_s = |t: &Option<std::borrow::Cow<saphyr_parser::Tag>>| t.as_ref().map(|t| format!("{}{}", t.handle, t.suffix));
-        let mut props = |id: usize, tagged: bool| -> (Option<String>, usize) {
+        // (the anchor, where the node with its properties starts, where the node itself does)
+        let mut props = |id: usize, tagged: bool| -> (Option<String>, usize, usize) {
             if id == 0 && !tagged {
-                return (None, s);
+                return (None, s, s);
             }
-            let (a, start) = node_props(&chars, s);
+            let (a, start, node) = if matches!(chars.get(s), Some('&') | Some('!')) {
+                let (a, node) = props_at(&chars, s);
+                (a, s, node)
+            } else {
+                let (a, start) = node_props(&chars, s);
+                (a, start, s)
+            };
             if id == 0 {
-                return (None, start);
+                return (None, start, node);
             }
             let name = a.unwrap_or_else(|| id.to_string());
             anchors.insert(id, name.clone());
-            (Some(name), start)
+            (Some(name), start, node)
         };
         match ev {
             Event::Nothing => {}
@@ -2783,7 +2823,7 @@ fn events_of(text: &str, path: V, last: Option<usize>) -> Result<V, (usize, Stri
             }
             Event::Scalar(v, style, id, tag) => {
                 let t = tag_s(&tag);
-                let (anchor, start) = props(id, t.is_some());
+                let (anchor, start, _) = props(id, t.is_some());
                 let plain = matches!(style, ScalarStyle::Plain);
                 let plain_implicit = (plain && t.is_none()) || t.as_deref() == Some("!");
                 let quoted_implicit = !plain_implicit && t.is_none();
@@ -2803,9 +2843,9 @@ fn events_of(text: &str, path: V, last: Option<usize>) -> Result<V, (usize, Stri
             }
             Event::SequenceStart(id, tag) | Event::MappingStart(id, tag) => {
                 let t = tag_s(&tag);
-                let (anchor, start) = props(id, t.is_some());
+                let (anchor, start, node) = props(id, t.is_some());
                 let implicit = t.is_none() || t.as_deref() == Some("!");
-                let is_flow = flow.last().copied().unwrap_or(false) || matches!(chars.get(s), Some('[') | Some('{'));
+                let is_flow = flow.last().copied().unwrap_or(false) || matches!(chars.get(node), Some('[') | Some('{'));
                 flow.push(is_flow);
                 push(
                     if map { "start_mapping" } else { "start_sequence" },

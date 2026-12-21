@@ -15,6 +15,11 @@
 //! A frame is taken as precise only when the chain and the map agree exactly: the callee's
 //! frame record sits right below the caller's stack pointer, and the caller's frame lies
 //! inside the stack. Otherwise it is scanned conservatively like a native frame.
+//!
+//! A runtime built without frame pointers (Linux: another toolchain's or a distribution's
+//! build) has no such chain through its native frames. There the frames come from the unwind
+//! tables instead (unwind.rs, `Frames::Unwind`): each native frame's caller, its stack
+//! pointer at the call and its frame pointer; compiled frames keep their records either way.
 
 use std::sync::atomic::Ordering;
 use std::sync::RwLock;
@@ -117,45 +122,156 @@ fn lookup(fns: &[MapFn], ret: usize) -> Option<(usize, usize, &'static [u32])> {
     None
 }
 
-/// Precise scanning of compiled frames: where frame pointers are always kept (Apple
-/// platforms, and a runtime built with them: Linux, by .cargo/config.toml); KENNY_GC_PRECISE=0
-/// / =1 overrides.
-pub fn precise_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+/// How a collection finds the frames of a stopped stack.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Frames {
+    /// It doesn't: compiled frames are scanned conservatively, and every stack word is
+    /// looked at for a native frame's return address.
+    None,
+    /// By the chain of frame records.
+    Pointers,
+    /// By the unwind tables (unwind.rs).
+    Unwind,
+}
+
+/// Whether unwind.rs is built in.
+pub const UNWIND: bool = cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")));
+/// Whether every frame has a frame record: Apple platforms, and a runtime built with them
+/// (Linux, by .cargo/config.toml).
+pub const FRAME_POINTERS: bool = cfg!(any(target_vendor = "apple", kenny_frame_pointers));
+
+/// Frame records where every frame has one, else the unwind tables where they can be read
+/// (Linux). KENNY_GC_PRECISE overrides: 0 for none, 1 for frame records, 2 for the tables.
+pub fn frames() -> Frames {
+    static ON: std::sync::OnceLock<Frames> = std::sync::OnceLock::new();
     *ON.get_or_init(|| match std::env::var("KENNY_GC_PRECISE").as_deref() {
-        Ok("0") => false,
-        Ok("1") => true,
-        _ => cfg!(any(target_vendor = "apple", kenny_frame_pointers)),
+        Ok("0") => Frames::None,
+        Ok("1") => Frames::Pointers,
+        Ok("2") if UNWIND => Frames::Unwind,
+        _ if FRAME_POINTERS => Frames::Pointers,
+        _ if UNWIND => Frames::Unwind,
+        _ => Frames::None,
     })
 }
 
-/// The stack slots of compiled frames that hold objects at their current calls, on the
-/// given stacks (frame pointer, lowest, highest address): sorted, without duplicates.
-pub fn precise_slots(stacks: &[(usize, usize, usize)]) -> Vec<usize> {
-    let mut out = Vec::new();
-    {
-        let m = MAPS.read().unwrap();
-        if m.fns.is_empty() {
-            return out;
-        }
-        if !m.sorted {
-            drop(m);
-            let mut w = MAPS.write().unwrap();
-            if !w.sorted {
-                w.fns.sort_by_key(|f| f.start);
-                w.sorted = true;
-            }
+/// Precise scanning of compiled frames (see `frames`).
+pub fn precise_enabled() -> bool {
+    frames() != Frames::None
+}
+
+/// Where a stack is stopped: what a walk of its frames starts from. `pc` is the address
+/// after the instruction that read it.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Here {
+    pub pc: usize,
+    pub sp: usize,
+    pub fp: usize,
+    /// (AArch64) the link register
+    pub lr: usize,
+}
+
+/// The calling function, here (inlined: its frame must stay while the result is used).
+#[inline(always)]
+pub fn here() -> Here {
+    #[allow(unused_mut)]
+    let mut h = Here::default();
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        std::arch::asm!("adr {pc}, 2f", "2:", "mov {sp}, sp", "mov {fp}, x29", "mov {lr}, x30",
+            pc = out(reg) h.pc, sp = out(reg) h.sp, fp = out(reg) h.fp, lr = out(reg) h.lr, options(nomem, nostack, preserves_flags));
+    }
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        std::arch::asm!("lea {pc}, [rip]", "mov {sp}, rsp", "mov {fp}, rbp",
+            pc = out(reg) h.pc, sp = out(reg) h.sp, fp = out(reg) h.fp, options(nomem, nostack, preserves_flags));
+    }
+    h
+}
+
+/// A stopped stack: where it stopped, and the lowest and highest address a collection scans.
+#[derive(Clone, Copy, Debug)]
+pub struct Stack {
+    pub at: Here,
+    pub lo: usize,
+    pub hi: usize,
+}
+
+/// Walk the frames of a stopped stack, innermost first: `f(ret, sp, fp)` for each frame, with
+/// its return address and its caller's stack and frame pointer at that call. Returns whether
+/// the walk got to the top of the stack: with frame records, the outermost one ends the chain
+/// (0, or a link out of this stack: a coroutine's entry links to the stack that started it)
+/// near the top of the stack (above it there's only the entry's own words, no method's
+/// frame); with the unwind tables, see unwind.rs.
+pub fn frames_of(s: &Stack, f: impl FnMut(usize, usize, usize)) -> bool {
+    frames_by(frames(), s, f)
+}
+
+fn frames_by(how: Frames, s: &Stack, mut f: impl FnMut(usize, usize, usize)) -> bool {
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    if how == Frames::Unwind {
+        return crate::unwind::walk(s.at, s.hi, |ret, sp, fp| {
+            f(ret, sp, fp);
+            true
+        });
+    }
+    let _ = how;
+    let mut last = 0;
+    walk(s.at.fp, s.lo, s.hi, |rec, ret| {
+        // (a frame record sits right below its caller's stack pointer in compiled code and
+        // on x86-64; where it doesn't, the caller isn't taken as precise)
+        f(ret, rec + 16, unsafe { *(rec as *const usize) });
+        last = rec;
+    });
+    if last == 0 {
+        return false;
+    }
+    let next = unsafe { *(last as *const usize) };
+    (next == 0 || next < s.lo || next >= s.hi) && s.hi - last <= 4096
+}
+
+/// The return address of the frame stopped at `at` (taken there with `here`), 0 if it can't
+/// be told: from its frame record where every frame has one, else from the unwind tables.
+#[inline(always)]
+pub fn return_address(at: Here) -> usize {
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    if !FRAME_POINTERS {
+        return crate::unwind::return_address(at, crate::core::pst().heap.stack_base).unwrap_or(0);
+    }
+    if at.fp == 0 {
+        return 0;
+    }
+    (unsafe { *((at.fp + 8) as *const usize) }) & 0x0000_ffff_ffff_ffff
+}
+
+fn sorted_maps() -> std::sync::RwLockReadGuard<'static, Maps> {
+    if !MAPS.read().unwrap().sorted {
+        let mut w = MAPS.write().unwrap();
+        if !w.sorted {
+            w.fns.sort_by_key(|f| f.start);
+            w.sorted = true;
         }
     }
-    let m = MAPS.read().unwrap();
-    for &(fp, lo, hi) in stacks {
-        walk(fp, lo, hi, |rec, ret| {
+    MAPS.read().unwrap()
+}
+
+/// The stack slots of compiled frames that hold objects at their current calls, on the
+/// given stacks: sorted, without duplicates.
+pub fn precise_slots(stacks: &[Stack]) -> Vec<usize> {
+    slots_by(frames(), stacks)
+}
+
+fn slots_by(how: Frames, stacks: &[Stack]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let m = sorted_maps();
+    if m.fns.is_empty() {
+        return out;
+    }
+    for s in stacks {
+        frames_by(how, s, |ret, sp, caller_fp| {
             let Some((span, lead, slots)) = lookup(&m.fns, ret) else { return };
-            // the caller's frame: its frame pointer is the record's link, its stack pointer
-            // at the call is right above the callee's record
-            let caller_fp = unsafe { *(rec as *const usize) };
-            let sp = caller_fp.wrapping_sub(span);
-            if caller_fp <= rec || sp != rec + 16 || sp < lo || caller_fp + 16 > hi {
+            // the caller's frame: its stack pointer at the call is its frame pointer less
+            // the frame's size
+            if caller_fp < sp || caller_fp.wrapping_sub(span) != sp || sp < s.lo || caller_fp + 16 > s.hi {
                 return;
             }
             for (w, &bits) in slots.iter().enumerate() {
@@ -174,6 +290,36 @@ pub fn precise_slots(stacks: &[(usize, usize, usize)]) -> Vec<usize> {
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// (KENNY_GC_COMPACT_VERIFY, where frame records and unwind tables can both be read) What
+/// the two walks disagree on, stack by stack: a native method's frame that only one finds,
+/// and a precise slot the frame records give that the tables don't. (The tables may give
+/// more: a native frame's record needn't sit right below its caller's stack pointer.)
+pub fn verify_walks(stacks: &[Stack], marks: &[usize]) {
+    if !(UNWIND && FRAME_POINTERS) {
+        return;
+    }
+    for s in stacks {
+        let one = std::slice::from_ref(s);
+        let found = |how| {
+            let mut native = false;
+            let top = frames_by(how, s, |ret, _, _| native |= marks.contains(&ret));
+            (top, native)
+        };
+        let (p, u) = (found(Frames::Pointers), found(Frames::Unwind));
+        if p.0 && u.0 && p.1 != u.1 {
+            eprintln!("[compact verify] stack {:#x}..{:#x}: a native method's frame by frame records: {}, by unwind tables: {}", s.lo, s.hi, p.1, u.1);
+        }
+        if u.0 {
+            let by_tables = slots_by(Frames::Unwind, one);
+            for a in slots_by(Frames::Pointers, one) {
+                if by_tables.binary_search(&a).is_err() {
+                    eprintln!("[compact verify] stack {:#x}..{:#x}: slot {a:#x} is precise by frame records, not by unwind tables", s.lo, s.hi);
+                }
+            }
+        }
+    }
 }
 
 /// The frame pointer of the calling function (it must have a frame).
@@ -217,12 +363,6 @@ pub fn stack_pointer() -> usize {
     sp
 }
 
-/// Index of the frame pointer in `PHeap::regs` (see gc::spill_registers).
-#[cfg(target_arch = "aarch64")]
-pub const FP_REG: usize = 10;
-#[cfg(not(target_arch = "aarch64"))]
-pub const FP_REG: usize = 1;
-
 /// Walk a frame-pointer chain from `fp` while it stays inside [lo, hi): calls `f(record,
 /// ret)` for each frame record (at `record`: the caller's frame pointer, then `ret`, the
 /// return address into the caller). Stops at the first record that isn't above the last.
@@ -243,27 +383,14 @@ pub fn walk(mut fp: usize, lo: usize, hi: usize, mut f: impl FnMut(usize, usize)
     }
 }
 
-/// Whether a frame record on the stack returns to one of `marks` (call_native's call of the
-/// native function): None when the chain of frame records doesn't reach the top of the stack
-/// (a frame without a record somewhere: the caller then scans every word instead).
-pub fn chain_has(fp: usize, lo: usize, hi: usize, marks: &[usize]) -> Option<bool> {
+/// Whether a frame on the stack returns to one of `marks` (call_native's call of the native
+/// function): None when the walk doesn't get to the top of the stack (a frame without a
+/// record, or without unwind information, somewhere: the caller then scans every word
+/// instead).
+pub fn has_native(s: &Stack, marks: &[usize]) -> Option<bool> {
     let mut found = false;
-    let mut last = 0;
-    walk(fp, lo, hi, |rec, ret| {
-        found |= marks.contains(&ret);
-        last = rec;
-    });
-    if found {
-        return Some(true);
-    }
-    if last == 0 {
-        return None;
-    }
-    let next = unsafe { *(last as *const usize) };
-    // the outermost record ends the chain (0, or a link out of this stack: a coroutine's
-    // entry links to the stack that started it) near the top of the stack (above it there's
-    // only the entry's own words, no method's frame)
-    if (next == 0 || next < lo || next >= hi) && hi - last <= 4096 { Some(false) } else { None }
+    let top = frames_of(s, |ret, _, _| found |= marks.contains(&ret));
+    if found { Some(true) } else { top.then_some(false) }
 }
 
 /// Native methods audited to keep object references only on their stack or in rooted
@@ -455,43 +582,39 @@ fn method_label(c: usize, mid: u32) -> String {
 
 /// (KENNY_GC_COMPACT_STATS=2) The native methods that keep a collection from compacting: the
 /// functions called by `call_native`/`call_native_block` on each stack.
-pub fn native_report(stacks: &[(usize, usize, usize)]) {
+pub fn native_report(stacks: &[Stack]) {
     let marks = crate::core::native_return_addresses();
     static REPORTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     if REPORTS.fetch_add(1, Ordering::Relaxed) >= 200 {
         return;
     }
-    for &(fp, lo, hi) in stacks {
+    for s in stacks {
+        // (return address, the caller's stack pointer) of each frame
+        let mut frames = Vec::new();
+        let top = frames_of(s, |ret, sp, _| frames.push((ret, sp)));
         let mut names: Vec<String> = Vec::new();
-        let mut prev_ret = 0;
-        walk(fp, lo, hi, |rec, ret| {
+        for (i, &(ret, _)) in frames.iter().enumerate() {
             if ret == marks[0] || ret == marks[1] {
                 // (the native function: the one the next frame down returns into, unless
                 // that one was inlined or tail-called; for a block, what called it too)
-                let caller_fp = unsafe { *(rec as *const usize) };
-                let up = unsafe { *((caller_fp + 8) as *const usize) } & 0x0000_ffff_ffff_ffff;
-                names.push(if ret == marks[1] { format!("{}<block {}", symbol(prev_ret), symbol(up)) } else { symbol(prev_ret) });
+                let prev = if i > 0 { frames[i - 1].0 } else { 0 };
+                let up = frames.get(i + 1).map_or(0, |f| f.0);
+                names.push(if ret == marks[1] { format!("{}<block {}", symbol(prev), symbol(up)) } else { symbol(prev) });
             }
-            prev_ret = ret;
-        });
-        // (a chain that stops short: the collector scans that stack word by word, and an old
+        }
+        // (a walk that stops short: the collector scans that stack word by word, and an old
         // return address in a dead slot blocks it; the last frames before the break)
-        let mut tail = std::collections::VecDeque::new();
-        let mut last = 0;
-        walk(fp, lo, hi, |rec, ret| {
-            if tail.len() == 3 {
-                tail.pop_front();
+        if names.is_empty() && !top {
+            let tail: Vec<String> = frames.iter().rev().take(3).rev().map(|f| symbol(f.0)).collect();
+            let last = frames.last().map_or(s.at.sp, |f| f.1);
+            #[allow(unused_mut)]
+            let mut why = String::new();
+            #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+            if self::frames() == Frames::Unwind {
+                let (what, pc) = crate::unwind::last_stop();
+                why = format!(" ({what}: {})", symbol(pc));
             }
-            tail.push_back(ret);
-            last = rec;
-        });
-        if names.is_empty() && chain_has(fp, lo, hi, &marks).is_none() {
-            let next = if last != 0 { unsafe { *(last as *const usize) } } else { 0 };
-            names.push(format!(
-                "(chain breaks after {}: record {last:#x} -> {next:#x}, stack {lo:#x}..{hi:#x}, {} below the top)",
-                tail.iter().map(|&r| symbol(r)).collect::<Vec<_>>().join(" < "),
-                hi.saturating_sub(last)
-            ));
+            names.push(format!("(the walk stops after {}{why}: at {last:#x}, stack {:#x}..{:#x}, {} below the top)", tail.join(" < "), s.lo, s.hi, s.hi.saturating_sub(last)));
         }
         eprintln!("[gc] stack natives: {}", names.join(" | "));
     }

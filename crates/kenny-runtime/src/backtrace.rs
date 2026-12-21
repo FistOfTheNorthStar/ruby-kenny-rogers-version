@@ -44,7 +44,7 @@ const EXACT: u32 = 1 << 31;
 unsafe impl Send for Func {}
 unsafe impl Sync for Func {}
 
-struct Table {
+pub struct Table {
     funcs: Vec<Func>,
     sorted: bool,
 }
@@ -159,11 +159,8 @@ fn frame_low(lo: usize, fp: usize) -> usize {
     if fp < lo && lo - fp <= 4096 { fp } else { lo }
 }
 
-/// Return addresses of the compiled-code frames on the current stack, innermost first.
-#[inline(never)]
-pub fn capture() -> Vec<usize> {
-    let mut out = Vec::new();
-    let Some((lo, hi)) = crate::thread::current_stack() else { return out };
+/// The table, sorted by address.
+fn sorted() -> std::sync::RwLockReadGuard<'static, Table> {
     if !TABLE.read().unwrap().sorted {
         let mut t = TABLE.write().unwrap();
         if !t.sorted {
@@ -171,40 +168,71 @@ pub fn capture() -> Vec<usize> {
             t.sorted = true;
         }
     }
-    let t = TABLE.read().unwrap();
-    if t.funcs.is_empty() {
-        return out;
-    }
+    TABLE.read().unwrap()
+}
+
+/// The frames of the current stack, innermost first, until `f` returns false: `f(ret, rec)`
+/// with a frame's return address and where its frame record is (two words under its
+/// caller's stack pointer). By the chain of frame records where every frame has one, else
+/// by the unwind tables (unwind.rs).
+#[inline(always)]
+fn each_frame(t: &Compiled, mut f: impl FnMut(usize, usize) -> bool) {
+    // (the registers before the stack bounds: current_stack's `lo` is its own frame's)
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    let at = crate::stackmap::here();
     let mut fp = frame_pointer();
+    let Some((lo, hi)) = crate::thread::current_stack() else { return };
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    if !crate::stackmap::FRAME_POINTERS {
+        let mut n = 0;
+        crate::unwind::walk_in(t, at, hi, |ret, sp, _| {
+            n += 1;
+            f(ret, sp.wrapping_sub(16)) && n < 100_000
+        });
+        return;
+    }
+    let _ = t;
     let lo = frame_low(lo, fp);
     let mut n = 0;
-    // (each entry's frame pointer, and whether one is an eval unit's)
-    let mut fps = Vec::new();
-    let mut evals = false;
     while fp >= lo && fp + 16 <= hi && fp % 8 == 0 && n < 100_000 {
         let next = unsafe { *(fp as *const usize) };
-        let ret = unsafe { *((fp + 8) as *const usize) };
         // strip pointer-authentication bits, if any
-        let ret = ret & 0x0000_ffff_ffff_ffff;
-        if let Some(f) = find(&t.funcs, ret) {
-            if !f.exact || f.calls.iter().any(|c| f.start + c[0] as usize == ret) {
-                // one entry per frame: the inlined methods' ones first
-                let n = call_loc(f, ret).map(|l| frames(f, l).len()).unwrap_or(1).min(255);
-                for j in 0..n {
-                    out.push(ret | (j << FRAME_SHIFT));
-                    fps.push(fp);
-                }
-                evals |= f.eval != 0;
-            }
-        }
-        if next <= fp {
+        let ret = unsafe { *((fp + 8) as *const usize) } & 0x0000_ffff_ffff_ffff;
+        if !f(ret, fp) || next <= fp {
             break;
         }
         fp = next;
         n += 1;
     }
+}
+
+/// Return addresses of the compiled-code frames on the current stack, innermost first.
+#[inline(never)]
+pub fn capture() -> Vec<usize> {
+    let mut out = Vec::new();
+    let t = Compiled(sorted());
+    if t.0.funcs.is_empty() {
+        return out;
+    }
+    // (each entry's frame record, and whether one is an eval unit's)
+    let mut fps = Vec::new();
+    let mut evals = false;
+    each_frame(&t, |ret, rec| {
+        if let Some(f) = find(&t.0.funcs, ret) {
+            if !f.exact || f.calls.iter().any(|c| f.start + c[0] as usize == ret) {
+                // one entry per frame: the inlined methods' ones first
+                let n = call_loc(f, ret).map(|l| frames(f, l).len()).unwrap_or(1).min(255);
+                for j in 0..n {
+                    out.push(ret | (j << FRAME_SHIFT));
+                    fps.push(rec);
+                }
+                evals |= f.eval != 0;
+            }
+        }
+        true
+    });
     if evals {
-        relabel_evals(&t, &mut out, &fps);
+        relabel_evals(&t.0, &mut out, &fps);
     }
     out
 }
@@ -342,37 +370,41 @@ pub fn caller_label() -> Option<String> {
 /// the walk stops there.
 #[inline(never)]
 pub fn innermost() -> Option<usize> {
-    if !TABLE.read().unwrap().sorted {
-        let mut w = TABLE.write().unwrap();
-        if !w.sorted {
-            w.funcs.sort_by_key(|f| f.start);
-            w.sorted = true;
-        }
-    }
-    let t = TABLE.read().unwrap();
-    if t.funcs.is_empty() {
+    let t = Compiled(sorted());
+    if t.0.funcs.is_empty() {
         return None;
     }
-    // (the frame pointer before the stack bounds: current_stack's `lo` is its own frame's)
-    let mut fp = frame_pointer();
-    let (lo, hi) = crate::thread::current_stack()?;
-    let lo = frame_low(lo, fp);
-    let mut n = 0;
-    while fp >= lo && fp + 16 <= hi && fp % 8 == 0 && n < 100_000 {
-        let next = unsafe { *(fp as *const usize) };
-        let ret = unsafe { *((fp + 8) as *const usize) } & 0x0000_ffff_ffff_ffff;
-        if let Some(f) = find(&t.funcs, ret) {
+    let mut found = None;
+    each_frame(&t, |ret, _| {
+        if let Some(f) = find(&t.0.funcs, ret) {
             if !f.exact || f.calls.iter().any(|c| f.start + c[0] as usize == ret) {
-                return Some(ret);
+                found = Some(ret);
             }
         }
-        if next <= fp {
-            break;
-        }
-        fp = next;
-        n += 1;
+        found.is_none()
+    });
+    found
+}
+
+/// The compiled functions, for asking whether a return address is into one of them (the
+/// collector's stack walk: unwind.rs).
+pub struct Compiled(std::sync::RwLockReadGuard<'static, Table>);
+impl Compiled {
+    pub fn returns_into(&self, ret: usize) -> bool {
+        if self.0.sorted { find(&self.0.funcs, ret).is_some() } else { self.0.funcs.iter().any(|f| ret > f.start && ret <= f.end) }
     }
-    None
+}
+pub fn compiled() -> Compiled {
+    if !TABLE.read().unwrap().sorted {
+        // (during a collection: never wait for a thread that stopped while reading the table)
+        if let Ok(mut t) = TABLE.try_write() {
+            if !t.sorted {
+                t.funcs.sort_by_key(|f| f.start);
+                t.sorted = true;
+            }
+        }
+    }
+    Compiled(TABLE.read().unwrap())
 }
 
 fn find(funcs: &[Func], addr: usize) -> Option<&Func> {
