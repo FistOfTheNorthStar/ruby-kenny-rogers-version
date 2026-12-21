@@ -1,0 +1,17 @@
+MyError
+"bad"
+7
+["tests/ruby/marshal_exception.rb:10:in 'Object#boom'", "tests/ruby/marshal_exception.rb:12:in '<main>'"]
+nil
+"never raised"
+nil
+ArgumentError
+"invalid value for Integer(): \"x\""
+"tests/ruby/marshal_exception.rb:16:in '<main>'"
+NoMethodError
+"undefined method 'foo' for nil"
+:foo
+["tests/ruby/marshal_exception.rb:18:in '<main>'"]
+"\x04\bo:\x11RuntimeError\a:\tmesgI\"\x06m\x06:\x06ET:\abt0"
+["tests/ruby/marshal_exception.rb:10:in 'Object#boom'", "tests/ruby/marshal_exception.rb:21:in '<main>'"]
+["a:1", "b:2"]

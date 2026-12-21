@@ -504,7 +504,8 @@ impl Dumper {
             self.symbol(sym("mesg"));
             self.object(ivar_get(v, sym("@__message")), lim)?;
             self.symbol(sym("bt"));
-            self.object(ivar_get(v, sym("@__backtrace")), lim)?;
+            // (the backtrace is made into Strings when first asked for: ask)
+            self.object(crate::backtrace::exc_backtrace(v), lim)?;
             for (n, x) in iv {
                 self.symbol(n);
                 self.object(x, lim)?;
