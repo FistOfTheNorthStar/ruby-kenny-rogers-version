@@ -9,6 +9,13 @@ change may merge, and a second job runs the suite under Kenny and reports where 
 Make Kenny the gate only once that job has been quiet for a while, and keep a CRuby run (on the
 main branch, or nightly) after that.
 
+## Before the first run
+
+`kenny check` in the project's directory lists what its files and gems use that Kenny leaves
+out (README, [Check a project](../README.md#check-a-project)): it only reads the files, takes
+seconds, and exits 1 when the project's own code has findings. Run it once by hand to see
+what to expect, and keep it as a step of the shadow job if new uses should be noticed.
+
 ## The three steps
 
 Run in the project's directory, with the project's gems installed for the Ruby it uses:
@@ -74,6 +81,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: .kenny }
       - run: cargo build --release --manifest-path .kenny/Cargo.toml
+      - name: Uses of what Kenny leaves out
+        run: .kenny/target/release/kenny check || true
       - name: CRuby
         run: bundle exec rspec --seed ${{ github.run_number }} --format progress --format json --out tmp/cruby.json || true
       - name: Kenny

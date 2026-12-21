@@ -81,6 +81,10 @@ done
 # which are the same
 got=$(sh tests/test_cmd/diff/report.sh 2>&1)
 if [ "$got" = "$(cat tests/test_cmd/diff/expected.out)" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL tests/test_cmd/diff"; printf '%s\n' "$got" | diff tests/test_cmd/diff/expected.out - | head -20; fi
+# `kenny check`: a project's files that use what Kenny leaves out (tests/check/project), a
+# file's, and the gems of a Gemfile.lock (the RSpec project's)
+got=$(sh tests/check/report.sh 2>&1)
+if [ "$got" = "$(cat tests/check/expected.out)" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL tests/check"; printf '%s\n' "$got" | diff tests/check/expected.out - | head -20; fi
 tmp=$(mktemp -d)
 (cd tests/test_cmd/rspec && unset BUNDLE_GEMFILE && bundle exec rspec --seed 5 --format json --out "$tmp/cruby.json" > /dev/null 2>&1
  ../../../target/release/kenny test --seed 5 --format json --out "$tmp/kenny.json" > /dev/null 2>&1)

@@ -31,6 +31,7 @@ mod gem_extras;
 mod gcmap;
 #[cfg(feature = "jit")]
 pub mod jit;
+pub mod lint;
 
 use cranelift_codegen::ir::{
     self, condcodes::IntCC, types::I32, types::I64, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, StackSlotData,

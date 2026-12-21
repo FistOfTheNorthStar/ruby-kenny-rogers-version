@@ -60,6 +60,7 @@ curl localhost:3000/json
 |---|---|
 | `kenny run file.rb [-- args...]` | Compile and run a program |
 | `kenny build file.rb -o out` | Build a standalone executable (`config.ru` for a web app) |
+| `kenny check` | List what the project in this directory uses that Kenny leaves out, without building; see [Check a project](#check-a-project) |
 | `kenny check file.rb` | Compile-check a file without linking |
 | `kenny test [args...]` | Build the project's test suite (RSpec, Rails, Minitest) and run it; see [Run your tests](#run-your-tests) |
 | `-I dir` | Add a load path (not needed when there is a `Gemfile.lock`) |
@@ -179,6 +180,50 @@ for built-in methods (`--backtrace` shows more under CRuby), and error messages 
 **In CI.** [docs/CI.md](docs/CI.md) shows how to run a suite under Kenny next to its CRuby
 run and compare the two test by test with `tools/test-diff.rb` (RSpec JSON, JUnit XML or the
 plain output): a shadow job first, with CRuby still deciding.
+
+## Check a project
+
+`kenny check`, in a project's directory (or `kenny check dir`), reads its Ruby files and those
+of the gems in its `Gemfile.lock` and lists every use of a feature Kenny leaves out
+([docs/LANGUAGE.md](docs/LANGUAGE.md), rule 2). Nothing is compiled: Discourse's 7,000 files
+and 271 gems take 3 seconds.
+
+```
+$ kenny check                 # tests/check/project
+Rakefile:2: [raises] Ractor doesn't exist under Kenny (NameError)
+app/tracer.rb:3: [raises] TracePoint doesn't exist under Kenny (NameError)
+lib/legacy.rb:2: [differs] assigning $, has no effect: Array#join and print don't use it
+lib/numbers.rb:11: [build] flip-flops are not supported
+...
+6 files, 5 with findings: 1 build, 6 raises, 5 differs
+
+$ kenny check                 # examples/blog8 with a test suite
+39 files: nothing Kenny leaves out is used
+
+99 gems (5213 files, without the groups development). These use something Kenny leaves out, in code that may never run:
+  concurrent-ruby 1.3.8: ObjectSpace.each_object
+  actionview 8.1.4.1: RubyVM (3)
+  bootsnap 1.26.0: RubyVM (2)
+  ...
+```
+
+| Kind | Meaning | What is found |
+|---|---|---|
+| `build` | The compiler rejects it | Flip-flops, `END`, `callcc`, `set_trace_func`, a bare regex matched against `$_`, syntax errors |
+| `raises` | Raises when reached | `TracePoint`, `Ractor`, `RubyVM::...`, `ObjectSpace.each_object` of anything but `Class` / `Module`, `ObjectSpace._id2ref`, `trace_var`, `Fiber.set_scheduler`, `require` of `objspace` / `fiddle` / `pty`, `def` of an inlined Integer or Float operator, `FFI::Library` |
+| `differs` | Runs, with another result than under CRuby | Assigning `$,` or `$;`, `local_variable_set`, an `eval`'d string that assigns a local of the code around it, `encode` / `force_encoding` with an encoding Kenny has no Strings in, a non-UTF-8 source encoding, an inlined operator refined or redefined with `define_method` |
+
+A use behind `defined?(TracePoint)` or `const_defined?` in the same file, and a `require`
+inside `begin ... rescue LoadError`, are taken to be optional and not listed. The exit status is
+1 when the project's own files have findings. Gems get one line each (`--gems` lists every
+place, `--no-gems` skips them) and don't change the exit status: most of what they use this way
+is never reached, or sits behind a check in another file. Their C extensions are listed too;
+the build compiles them and names any it has to leave out.
+
+The check reads syntax, so it can't see a feature reached through `send` or `const_get` with a
+computed name, a C extension that doesn't compile, or code that is only correct under CRuby's
+global lock. It says where a project will not work; that it does work is what
+[running its tests](#run-your-tests) under both and comparing shows.
 
 ## Ruby versions and gems
 
@@ -544,6 +589,7 @@ name, pattern matching's `in` ...), a space or comment can still get another sta
 | CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) | `tests/run.sh` on Linux x86-64 and arm64 and on macOS, against Ruby 3.4 and 4.0 |
 | | `kenny test` on the suites in `tests/test_cmd`: output and exit status against CRuby's (`tests/test_cmd/expected.sh` writes them) |
 | | `tools/test-diff.rb` on fixture results (`tests/test_cmd/diff`) and on the RSpec suite's results from CRuby and Kenny |
+| | `kenny check` on a project that uses what Kenny leaves out (`tests/check`), and on the RSpec suite's gems |
 | `tests/gems/run.sh [gem ...]` | Gems, under CRuby and Kenny |
 | `tests/server/run.sh [pattern]` | The HTTP server: a test app's binary started with different settings, driven over raw sockets by a CRuby script (~20 s) |
 | `bench/run.sh` | The benchmarks (`RUBY=/path/to/ruby`, `RUBY_OPTS=--yjit`) |

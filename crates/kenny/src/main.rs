@@ -9,6 +9,7 @@ mod ruby;
 mod embed;
 mod prism;
 mod test_cmd;
+mod check_cmd;
 
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
@@ -17,6 +18,8 @@ const USAGE: &str = "usage:
   kenny build <file.rb> [-o <output>] [-I <dir>]... [--ext <dir>]... [--embed <dir> | --no-embed]
   kenny run <file.rb> [-I <dir>]... [--ext <dir>]... [-- args...]
   kenny test [--rspec | --rails | --minitest] [-o <output>] [-I <dir>]... [--ext <dir>]... [args...]
+  kenny check [--gems | --no-gems] [<dir>]
+  kenny check <file.rb> [-I <dir>]...
   kenny --version
 
   -I <dir>      add a load path: `require \"x\"` compiles <dir>/x.rb into the binary
@@ -36,7 +39,14 @@ const USAGE: &str = "usage:
                 args, as `bundle exec rspec`, `bin/rails test` or `rake test` would. With
                 -o it only builds the binary: run that with the arguments (and keep it, in
                 CI, for as long as the project's files don't change). The gems of the
-                development group are left out unless BUNDLE_WITHOUT says otherwise";
+                development group are left out unless BUNDLE_WITHOUT says otherwise
+
+  kenny check   list what in the project in the current directory (or <dir>) uses a feature
+                Kenny leaves out (docs/LANGUAGE.md): one line per place in the project's own
+                files, one line per gem of its Gemfile.lock (--gems lists the places in the
+                gems too, --no-gems skips them). Nothing is compiled. Exit status 1 when the
+                project's files have findings. With a file: compile it (no linking) and
+                report the compiler's errors and warnings";
 
 const RUBY_H: &str = include_str!("../../../include/ruby.h");
 const CAPI_SHIM: &str = include_str!("../../../include/kenny_capi.c");
@@ -801,7 +811,11 @@ fn main() {
             build(&o, &out).unwrap_or_else(|e| fail(e));
         }
         Some("check") => {
-            // compile only (no linking): report compile errors/warnings for one file
+            // a project (check_cmd.rs): its files and its gems, read but not compiled
+            if let Some(c) = check_cmd::parse(&args[2..]).unwrap_or_else(|e| fail(e)) {
+                exit(check_cmd::run(&c).unwrap_or_else(|e| fail(e)));
+            }
+            // a file: compile only (no linking), and report the compiler's errors and warnings
             let o = parse(&args[2..]).unwrap_or_else(|e| fail(e));
             let work = std::env::temp_dir().join(format!("kenny-check-{}", std::process::id()));
             let (mut opts, _, _) = compile_options(&o, &work.join("overlay")).unwrap_or_else(|e| fail(e));
@@ -812,6 +826,10 @@ fn main() {
             match r {
                 Ok(c) => {
                     for w in &c.warnings {
+                        eprintln!("warning: {w}");
+                    }
+                    // and what compiles but runs differently (the project check's findings)
+                    for w in check_cmd::file_findings(&o.src) {
                         eprintln!("warning: {w}");
                     }
                 }
