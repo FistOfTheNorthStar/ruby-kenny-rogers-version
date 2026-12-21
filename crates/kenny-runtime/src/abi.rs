@@ -104,6 +104,8 @@ pub unsafe extern "C" fn kn_start(
     caches: *mut V,
     cache_words: u64,
 ) -> i32 {
+    // (before anything allocates)
+    unsafe { crate::gc::alloc_started(script) };
     // SIGPIPE ignored, as CRuby does: a write to a closed pipe or socket raises Errno::EPIPE
     // instead of killing the process (ActiveSupport's tests). (Spawned and exec'd programs
     // get the default back: std's Command resets it.)
