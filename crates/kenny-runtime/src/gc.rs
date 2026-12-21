@@ -683,10 +683,46 @@ impl CountingAlloc {
 // So on macOS the default is `auto`: mimalloc while one P runs Ruby code, the system
 // allocator for allocations made once several do; a block is freed by the allocator that
 // owns it. Elsewhere mimalloc (faster than glibc malloc, which also bloats with threads).
+// A server that will run on several cores doesn't wait for the second P (`alloc_started`).
 static WHICH_ALLOC: AtomicU8 = AtomicU8::new(0);
 const USE_SYSTEM: u8 = 1;
 const USE_MIMALLOC: u8 = 2;
 const USE_AUTO: u8 = 3;
+/// The default on macOS, on several cores, until the program starts (`alloc_started`): the
+/// system allocator, which then stays or gives way to auto. (Static initializers allocate
+/// before the program's entry point, and mimalloc keeps ~9 MB resident once anything has
+/// used it.)
+const USE_UNDECIDED: u8 = 4;
+
+/// How many Ps the program will have, as `thread::run_main` counts them (without allocating).
+fn ps_at_start() -> usize {
+    let env = |name: &std::ffi::CStr| {
+        let v = unsafe { libc::getenv(name.as_ptr()) };
+        if v.is_null() { None } else { Some(unsafe { std::ffi::CStr::from_ptr(v) }.to_bytes()) }
+    };
+    match env(c"KENNY_THREADS").and_then(|v| std::str::from_utf8(v).ok()).and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 0) {
+        Some(n) => n,
+        None if env(c"RAILS_ENV").or_else(|| env(c"RACK_ENV")) == Some(b"development") => 1,
+        None => unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }.max(1) as usize,
+    }
+}
+
+/// The program starts (`kn_start`, before it allocates; `script` is its name): where the
+/// default is `auto` (macOS), a compiled `config.ru` that will serve on several cores keeps
+/// the system allocator, and anything else goes on in auto mode. Auto switches to the
+/// system allocator at the first Thread on a second P, which a Rails app starts late in its
+/// boot: what boot allocated and freed until then stays as holes in mimalloc's pages that
+/// nothing allocates from again (the blog on 12 cores: ~7 MB of its peak). One core keeps
+/// mimalloc from its first allocation, and any other program from here on: it may never
+/// start a second P. Nothing here allocates.
+pub unsafe fn alloc_started(script: *const std::ffi::c_char) {
+    if which_alloc() != USE_UNDECIDED {
+        return;
+    }
+    let server = !script.is_null() && unsafe { std::ffi::CStr::from_ptr(script) }.to_bytes().rsplit(|&b| b == b'/').next() == Some(b"config.ru");
+    // (auto: a block from before this still goes back to the allocator that owns it)
+    WHICH_ALLOC.store(if server { USE_SYSTEM } else { USE_AUTO }, Ordering::Release);
+}
 unsafe extern "C" {
     fn mi_is_in_heap_region(p: *const u8) -> bool;
 }
@@ -695,7 +731,13 @@ fn choose_alloc() -> u8 {
     // (getenv doesn't allocate)
     let v = unsafe { libc::getenv(c"KENNY_MALLOC".as_ptr()) };
     let w = if v.is_null() {
-        if cfg!(target_os = "macos") { USE_AUTO } else { USE_MIMALLOC }
+        if !cfg!(target_os = "macos") {
+            USE_MIMALLOC
+        } else if ps_at_start() > 1 {
+            USE_UNDECIDED
+        } else {
+            USE_AUTO
+        }
     } else {
         match unsafe { std::ffi::CStr::from_ptr(v) }.to_bytes() {
             b"system" => USE_SYSTEM,
@@ -717,7 +759,7 @@ fn which_alloc() -> u8 {
 #[inline(always)]
 fn use_system() -> bool {
     match which_alloc() {
-        USE_SYSTEM => true,
+        USE_SYSTEM | USE_UNDECIDED => true,
         USE_AUTO => crate::mt::multi(),
         _ => false,
     }
@@ -726,7 +768,7 @@ fn use_system() -> bool {
 #[inline(always)]
 fn system_owns(p: *mut u8) -> bool {
     match which_alloc() {
-        USE_SYSTEM => true,
+        USE_SYSTEM | USE_UNDECIDED => true,
         USE_AUTO => !unsafe { mi_is_in_heap_region(p) },
         _ => false,
     }
@@ -1008,7 +1050,7 @@ pub fn release_malloc_memory() {
             malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
         }
     }
-    if w != USE_SYSTEM {
+    if w != USE_SYSTEM && w != USE_UNDECIDED {
         unsafe { mi_collect(true) };
     }
 }

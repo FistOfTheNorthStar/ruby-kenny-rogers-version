@@ -583,11 +583,11 @@ name, pattern matching's `in` ...), a space or comment can still get another sta
   (0 of 13 before). A frame without unwind information (a C library built without the
   tables) has its stack scanned word by word for native frames, like a stack whose
   frame-pointer chain breaks, and that rarely lets a collection compact.
-- Memory: serving on 12 cores takes about 1.55x the memory of one (the blog on macOS: ~207 MB,
+- Memory: serving on 12 cores takes about 1.5x the memory of one (the blog on macOS: ~199 MB,
   one core ~134 MB). With several cores the young generation is 4 times the size (so
   that the pauses that stop every core are fewer), and the allocator keeps more;
   `KENNY_GC_YOUNG_SCALE=3` takes ~10 MB off for 4-7% fewer requests served, `2` ~25 MB for
-  6-13% fewer, and `1` brings it to ~1.3x (~172 MB) for ~18% fewer. Still
+  6-13% fewer, and `1` ~35 MB for ~18% fewer. Still
   far less than 12 Puma workers. On Linux (aarch64, 12 cores) the blog peaks at ~350 MB with
   mimalloc, the default, and ~255 MB with glibc's malloc (`KENNY_MALLOC=system`), which serves
   about 30% fewer requests; one core takes ~190 MB.
@@ -662,7 +662,7 @@ Environment variables read by `kenny build` or by compiled programs.
 | `KENNY_GC_AGING=0` | Promote young objects after one minor collection instead of two |
 | `KENNY_GC_COMPACT` | `0` never moves objects, `always` tries at every major collection |
 | `KENNY_GC_PRECISE` | How a compacting collection finds compiled frames: `0` not at all (it scans them conservatively, pinning what they hold), `1` by frame pointers, `2` by the unwind tables (Linux). The default is `1` where every frame has a frame pointer, else `2` on Linux |
-| `KENNY_MALLOC` | `auto` / `system` / `mimalloc`: the allocator behind Rust allocations. On macOS `auto` (the default) uses mimalloc while one core runs Ruby code and the system allocator once several do (it keeps far less memory resident when threads free each other's objects); elsewhere mimalloc, which once several cores run Ruby code purges freed pages at once and has each core tidy its heap after every major collection (`KENNY_MI_TRIM=0` doesn't: ~470 MB instead of ~350 for the blog on Linux) |
+| `KENNY_MALLOC` | `auto` / `system` / `mimalloc`: the allocator behind Rust allocations. On macOS `auto` (the default) uses mimalloc while one core runs Ruby code and the system allocator once several do (it keeps far less memory resident when threads free each other's objects), and a compiled `config.ru` that will serve on several cores uses the system allocator from the start; elsewhere mimalloc, which once several cores run Ruby code purges freed pages at once and has each core tidy its heap after every major collection (`KENNY_MI_TRIM=0` doesn't: ~470 MB instead of ~350 for the blog on Linux) |
 | `KENNY_EVAL_CACHE` | Size of the cache of `eval`'d code (default 2000) |
 
 GC testing and diagnostics:
@@ -694,32 +694,39 @@ An uncaught exception and a failed request always print the full backtrace.
 
 ## Roadmap
 
-1. Memory on many cores: serving on 12 takes about 1.55x the memory of one; bring it closer
-   to one core's without the throughput a smaller young generation gives up. Measured on
+1. Memory on many cores: serving on 12 takes about 1.5x the memory of one; bring it well
+   under that without the throughput a smaller young generation gives up. Measured on
    macOS with the blog (`ruby bench/server_memory.rb`: peak RSS over 40,000 requests): ~134 MB
-   on 1 core, ~189 on 2, ~194 on 4, ~207 on 12. The gap opens with the second core, not per
+   on 1 core, ~182 on 2, ~187 on 4, ~199 on 12. The gap opens with the second core, not per
    core: from two cores up the young generation is 4 times one core's (the multiplier counts
    the spare OS threads that take over from a blocked one, so two cores get 4, not 2), and
-   30 MB of it is there after boot, before any request (~153 MB against ~123). Of the
-   12-core excess about 20 MB is the young generation's pages; the rest is the allocators:
-   the system allocator holds ~65 MB for ~31 MB in use, and mimalloc's heap from before the
-   switch stays ~39 MB resident. A collection costs 1-2 ms of serving on 12 cores (its
-   pause is under 1 ms), which is what `KENNY_GC_YOUNG_SCALE` trades for memory.
+   25 MB of it is there after boot, before any request (~148 MB against ~123).
+   What the 12-core excess is: the young generation. Its pages are 19 MB more (31 MB
+   against 12); the buffers of its dead objects, which wait for the next collection, about
+   17 MB more (68 MB allocated at a collection against 51 when idle; one core has 46); and
+   on those the system allocator keeps ~25 MB more than mimalloc does on one core
+   (~100 MB resident for 69 MB allocated). So memory follows the young generation's size
+   and throughput the number of collections: one stops all 12 cores for ~0.7 ms (the
+   stacks 0.25, gathering the threads' lists 0.15, tracing 0.1, the roots 0.09) plus the
+   time to stop and resume them, against ~0.15 ms on one core, and
+   `KENNY_GC_YOUNG_SCALE=3` (~10 MB less, 4-7% fewer requests) runs a third more of them.
+   A smaller young generation for free takes collections that much cheaper.
    What was a leak: a closed file kept its 64 KB read buffer until the object was collected,
    and Rails opens some 600 time zone files as it boots (11 MB of the 12-core peak, 6 MB of
-   one core's, gone). What changes nothing: `MallocMaxMagazines`, `MallocAggressiveMadvise`,
+   one core's). And a server on several cores now takes the system allocator from the
+   start instead of switching to it at the first thread on a second core, late in the
+   app's boot (8 MB of the peak on 2, 4 and 12 cores: mimalloc kept what boot had freed).
+   What changes nothing: `MallocMaxMagazines`, `MallocAggressiveMadvise`,
    asking the allocators for memory back (`malloc_zone_pressure_relief` after each background
    sweep returns 0 bytes; `mi_collect` on each core after every collection), sweeping on the
-   allocating threads (`KENNY_GC_LAZY=1`: 2% more memory, 2% fewer requests), and an
-   allocator of our own for blocks up to 4 KB or 64 KB whose free blocks belong to no thread
-   (memory moves out of the system allocator one for one; ~9 MB more in all).
-   `MallocSpaceEfficient=1` halves the requests served, `KENNY_MALLOC=system` saves ~3 MB on
-   12 cores but serves ~5% fewer requests on one, and mimalloc throughout takes ~280 MB.
-   Open: what boot leaves behind on several cores (the 30 MB above; a young generation
-   scaled by the threads that allocate, not by how many there are, takes 9 MB off it,
-   but nothing off the peak under load); and `KENNY_SERVER_THREADS=0`
-   served 11-12k req/s against ~9.5k for the default on 12 cores at the same memory, with
-   requests that never block: check it with slow requests before changing the default
+   allocating threads (`KENNY_GC_LAZY=1`: 2% more memory, 2% fewer requests), a young
+   generation scaled by the threads that allocate (9 MB less after boot, nothing off the
+   peak under load), and an allocator of our own for blocks up to 64 KB whose free blocks
+   belong to no thread (~8 MB less than the system allocator on 12 cores, 8 MB more than
+   mimalloc on one). `MallocSpaceEfficient=1` halves the requests served, and mimalloc
+   throughout takes ~280 MB. As many request threads as cores (`KENNY_SERVER_THREADS=12`)
+   served 4-8% more requests on 12 cores in two runs of three, at 2 MB less, but two on 2
+   cores served 18% fewer; `KENNY_SERVER_THREADS=0` now serves about a third fewer on 12
    ([#43](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/43))
 2. OpenSSL: no DSA, DH or X25519 keys
    ([#51](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/51))

@@ -422,6 +422,8 @@ pub unsafe extern "C" fn kn_start_jit(
     caches: *mut V,
     cache_words: u64,
 ) -> i32 {
+    // (before anything allocates)
+    unsafe { kenny_runtime::gc::alloc_started(script) };
     *SYMS.get() = symbols();
     *kenny_runtime::kernel::EVAL_HOOK.get() = Some(eval_hook);
     *kenny_runtime::compat::LOAD_HOOK.get() = Some(load_hook);
