@@ -779,6 +779,78 @@ pub unsafe extern "C" fn kn_register_load_path(p: *const u8, len: u64) {
     INITIAL_LOAD_PATH.get().push(String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, len as usize) }).into_owned());
 }
 
+/// The directories whose compiled-in files are checked against the disk (the compiler's
+/// `Options::fresh_dirs`: a test binary's project directories).
+static FRESH_DIRS: G<Vec<String>> = G::new(Vec::new());
+/// The compiled files under `FRESH_DIRS` whose source on disk is no longer what was compiled
+/// (or is gone), by their top-level function: absolute path. Filled on the first `require`.
+static CHANGED_FILES: G<Option<std::collections::HashMap<usize, String>>> = G::new(None);
+
+/// Called by the program's `main` before the runtime starts.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kn_register_fresh_dir(p: *const u8, len: u64) {
+    let mut d = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, len as usize) }).into_owned();
+    if !d.ends_with('/') {
+        d.push('/');
+    }
+    FRESH_DIRS.get().push(d);
+}
+
+/// The path of the compiled file with top-level function `f` if its source changed since the
+/// build. The first call reads every compiled file of the fresh directories (a few
+/// milliseconds for thousands of files); a program without such directories reads nothing.
+fn changed_file(f: CompiledFn) -> Option<String> {
+    let dirs = FRESH_DIRS.get();
+    if dirs.is_empty() {
+        return None;
+    }
+    let changed = CHANGED_FILES.get().get_or_insert_with(|| {
+        let mut changed = std::collections::HashMap::new();
+        let (Some(table), Some(paths)) = (FILE_TABLE.get().as_ref(), FEATURE_PATHS.get().as_ref()) else { return changed };
+        let mut seen = std::collections::HashSet::new();
+        for (f, flag, hash) in table.values() {
+            let Some(path) = paths.get(&(*flag as usize)).filter(|p| dirs.iter().any(|d| p.starts_with(d.as_str()))) else { continue };
+            if !seen.insert(*flag as usize) {
+                continue;
+            }
+            if std::fs::read(path).map_or(true, |src| src_hash(&src) != *hash) {
+                changed.insert(*f as usize, path.clone());
+            }
+        }
+        if std::env::var_os("KENNY_VERBOSE").is_some() && !changed.is_empty() {
+            let mut names: Vec<&String> = changed.values().collect();
+            names.sort();
+            eprintln!("kenny: {} of the project's files changed since the build, compiled now when required:", names.len());
+            for n in names {
+                eprintln!("kenny:   {n}");
+            }
+        }
+        changed
+    });
+    changed.get(&(f as usize)).cloned()
+}
+
+/// Run a compiled file's top level: QTRUE, or UNDEF if it raised. A file that changed since
+/// the build (`changed_file`) is compiled from the disk instead, and one that is gone raises
+/// LoadError, as requiring it under CRuby would.
+fn run_top_level(f: CompiledFn) -> V {
+    if let Some(path) = changed_file(f) {
+        match (*LOAD_HOOK.get(), std::fs::read(&path)) {
+            (Some(hook), Ok(src)) => return hook(&src, &path),
+            (_, Err(_)) => {
+                let le = const_lookup(rt().c.object, sym("LoadError")).unwrap();
+                let e = exc_new(le as *mut Class, &format!("cannot load such file -- {path}"));
+                ivar_set(e, sym("@path"), str_from(&path));
+                return raise_exc(e);
+            }
+            // (no runtime compiler in this binary: the compiled code is all there is)
+            (None, Ok(_)) => {}
+        }
+    }
+    let r = unsafe { f(rt().main_obj, 0, std::ptr::null(), QNIL) };
+    if r == UNDEF { UNDEF } else { QTRUE }
+}
+
 /// Each compiled file's absolute path, by its loaded flag: what `$LOADED_FEATURES` lists.
 static FEATURE_PATHS: G<Option<std::collections::HashMap<usize, String>>> = G::new(None);
 
@@ -1154,7 +1226,7 @@ pub fn run_file_once(f: CompiledFn, flag: *mut V) -> V {
     loop {
         match fl.compare_exchange(0, me, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => {
-                let r = unsafe { f(rt().main_obj, 0, std::ptr::null(), QNIL) };
+                let r = run_top_level(f);
                 // as in CRuby, a file that raised isn't loaded: requiring it again runs it again
                 // (and raises again: `rescue LoadError` around an optional dependency works twice)
                 fl.store(if r == UNDEF { 0 } else { 1 }, Ordering::Release);

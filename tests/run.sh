@@ -91,5 +91,17 @@ tmp=$(mktemp -d)
 got=$(ruby tools/test-diff.rb "$tmp/cruby.json" "$tmp/kenny.json" 2>&1 | tail -1)
 if [ "$got" = "same: every test has the same result" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL tools/test-diff.rb on tests/test_cmd/rspec"; ruby tools/test-diff.rb "$tmp/cruby.json" "$tmp/kenny.json" 2>&1 | head -20; fi
 rm -f "$tmp/cruby.json" "$tmp/kenny.json"; rmdir "$tmp"
+# A test binary kept while the project changes: built from a copy of tests/test_cmd/rspec,
+# run after tests/test_cmd/rspec_changes is copied over it (two files changed, two new). It
+# compiles the changed files when they are required: the results are CRuby's for the files
+# as they are now.
+tmp=$(mktemp -d)
+cp -R tests/test_cmd/rspec/. "$tmp"
+(kenny=$PWD/target/release/kenny; changes=$PWD/tests/test_cmd/rspec_changes; cd "$tmp" && unset BUNDLE_GEMFILE
+ "$kenny" test -o tests.bin > /dev/null 2>&1 && cp -R "$changes/lib" "$changes/spec" . && ./tests.bin --seed 5 --format json --out kenny.json > /dev/null 2>&1
+ bundle exec rspec --seed 5 --format json --out cruby.json > /dev/null 2>&1)
+got=$(ruby tools/test-diff.rb "$tmp/cruby.json" "$tmp/kenny.json" 2>&1 | tail -3)
+if [ "$got" = "$(cat tests/test_cmd/rspec_changes/expected.out)" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL tests/test_cmd/rspec_changes"; ruby tools/test-diff.rb "$tmp/cruby.json" "$tmp/kenny.json" 2>&1 | head -20; fi
+rm -rf "$tmp"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

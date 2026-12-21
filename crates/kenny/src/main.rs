@@ -207,6 +207,9 @@ struct Opts {
     running: bool,
     /// `kenny test`: a file in the project's directory, which the generated entry is outside of
     project: Option<PathBuf>,
+    /// `kenny test`: the binary checks the project's own files against the disk when it
+    /// starts and compiles the changed ones at runtime (kenny-compiler `Options::fresh_dirs`)
+    fresh: bool,
 }
 
 impl Opts {
@@ -218,7 +221,7 @@ impl Opts {
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
-    let mut o = Opts { src: PathBuf::new(), out: None, load_paths: Vec::new(), exts: Vec::new(), run_args: Vec::new(), embed: None, no_embed: false, running: false, project: None };
+    let mut o = Opts { src: PathBuf::new(), out: None, load_paths: Vec::new(), exts: Vec::new(), run_args: Vec::new(), embed: None, no_embed: false, running: false, project: None, fresh: false };
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -323,6 +326,7 @@ fn compile_options(o: &Opts, overlay: &Path) -> Result<(kenny_compiler::Options,
     let mut embed_dirs = o.load_paths.clone();
     let mut dep_dirs = Vec::new();
     let mut app_load_paths = Vec::new();
+    let mut fresh_dirs = Vec::new();
     let mut psych_version = None;
     let mut gem_exts = Vec::new();
     let mut bundle_rb = String::from("module Bundler\n  module Kenny\n    ROOT = nil\n    GEMFILE = nil\n    LOCKFILE = nil\n    WITHOUT = [].freeze\n    REPLACED = [].freeze\n    DEPENDENCIES = [].freeze\n    SPECS = [].freeze\n  end\nend\n");
@@ -351,6 +355,9 @@ fn compile_options(o: &Opts, overlay: &Path) -> Result<(kenny_compiler::Options,
             if c.starts_with(&root) && !b.load_paths.iter().chain(b.engine_dirs.iter()).any(|g| g.canonicalize().is_ok_and(|g| c.starts_with(&g))) {
                 app_load_paths.push(p.clone());
             }
+        }
+        if o.fresh {
+            fresh_dirs.extend(b.project_dirs.iter().chain(app_load_paths.iter()).filter_map(|p| p.canonicalize().ok()));
         }
         embed_dirs.extend(b.engine_dirs.iter().cloned());
         dep_dirs.extend(b.engine_dirs.iter().cloned());
@@ -416,8 +423,12 @@ fn compile_options(o: &Opts, overlay: &Path) -> Result<(kenny_compiler::Options,
     let gem_extras = Some(overlay.join("kenny/gem_rubygems.rb"));
     let gem_extras_quiet = stdlib.as_ref().map(|d| d.join("rubygems"));
     // (CRuby's $LOAD_PATH starts with the -I directories, expanded)
-    let runtime_load_path = o.load_paths.iter().filter_map(|p| std::path::absolute(p).ok()).collect();
-    Ok((kenny_compiler::Options { load_paths, embed_dirs, embed_files, dep_dirs, app_load_paths, ruby, coverage: false, ripper_backend, gem_extras, gem_extras_quiet, runtime_load_path }, pairing, gem_exts))
+    let runtime_load_path: Vec<PathBuf> = o.load_paths.iter().filter_map(|p| std::path::absolute(p).ok()).collect();
+    if o.fresh && fresh_dirs.is_empty() {
+        // (no Gemfile.lock: the -I directories are the project's)
+        fresh_dirs.extend(o.load_paths.iter().filter_map(|p| p.canonicalize().ok()));
+    }
+    Ok((kenny_compiler::Options { load_paths, embed_dirs, embed_files, dep_dirs, app_load_paths, ruby, coverage: false, ripper_backend, gem_extras, gem_extras_quiet, runtime_load_path, fresh_dirs }, pairing, gem_exts))
 }
 
 /// Returns whether the asset compilers were linked in (see `needs_assets`).
@@ -889,7 +900,7 @@ fn test(args: &[String]) -> Result<(), String> {
         }
     }
     let exts = t.exts.iter().map(|p| root.join(p)).collect();
-    let o = Opts { src: entry, out: None, load_paths, exts, run_args: Vec::new(), embed: None, no_embed: true, running, project: Some(anchor) };
+    let o = Opts { src: entry, out: None, load_paths, exts, run_args: Vec::new(), embed: None, no_embed: true, running, project: Some(anchor), fresh: true };
     let out = t.out.as_ref().map(|p| root.join(p)).unwrap_or_else(|| work.join("tests"));
     let built = std::env::set_current_dir(&work).map_err(|e| e.to_string()).and_then(|_| build(&o, &out));
     let status = match built {

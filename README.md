@@ -169,6 +169,15 @@ more), with the gems of every group but `development` (`BUNDLE_WITHOUT` override
 binary runs in the project's directory and reads fixtures, the database and other data from
 there. For the same order as a CRuby run, pass the same `--seed`.
 
+**A kept binary follows the project.** When a test binary starts it compares the project's
+own files (those under `spec/` or `test/`, `lib/`, `app/`, `config/` ...) with what it was
+built from, and compiles the ones that changed when they are required; new files are found as
+under CRuby, and a file that is gone raises `LoadError`. So `kenny test -o tmp/tests` has to
+be run again only when the gems change (`Gemfile.lock`), Kenny or the Ruby version does, not
+for every edit: on `examples/blog8` that is 71 seconds saved per run, and the run with two
+files changed takes as long as with none. The binary holds absolute paths: run it in the
+directory it was built in. `KENNY_VERBOSE=1` lists the files it compiles.
+
 On the examples tried, the output is CRuby's byte for byte but for the run times: RSpec's
 progress, documentation, JSON and JUnit formatters, Minitest's reporter with `-v`, and
 `bin/rails test` on `examples/blog8` with tests added (`file:line`, `-n`, `--fail-fast`, `-b`,
@@ -589,6 +598,7 @@ name, pattern matching's `in` ...), a space or comment can still get another sta
 | CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) | `tests/run.sh` on Linux x86-64 and arm64 and on macOS, against Ruby 3.4 and 4.0 |
 | | `kenny test` on the suites in `tests/test_cmd`: output and exit status against CRuby's (`tests/test_cmd/expected.sh` writes them) |
 | | `tools/test-diff.rb` on fixture results (`tests/test_cmd/diff`) and on the RSpec suite's results from CRuby and Kenny |
+| | A test binary run after the project's files changed (`tests/test_cmd/rspec_changes`): CRuby's results for the files as they are |
 | | `kenny check` on a project that uses what Kenny leaves out (`tests/check`), and on the RSpec suite's gems |
 | `tests/gems/run.sh [gem ...]` | Gems, under CRuby and Kenny |
 | `tests/server/run.sh [pattern]` | The HTTP server: a test app's binary started with different settings, driven over raw sockets by a CRuby script (~20 s) |
@@ -605,7 +615,7 @@ Environment variables read by `kenny build` or by compiled programs.
 |---|---|
 | `KENNY_RUBY` | The Ruby to build against (see [Ruby versions](#ruby-versions-and-gems)) |
 | `BUNDLE_WITHOUT` | Gem groups to leave out (default `development:test`, for `kenny test` `development`) |
-| `KENNY_VERBOSE=1` | `kenny test` prints the build's warnings before it runs the suite (as `-o` does) |
+| `KENNY_VERBOSE=1` | `kenny test` prints the build's warnings before it runs the suite (as `-o` does); a test binary lists the project's files that changed since it was built |
 | `KENNY_PRECOMPILE` | `1` forces the build-time asset precompile, `0` skips it |
 | `KENNY_NO_GEM_EXTS=1` | Leave out all gems' C extensions |
 | `KENNY_STACK_MAPS` | At build time: `0` leaves the stack maps out of the binary; `stats` reports their size (about a fifth of the blog example's binary; keeping values in their slots across calls costs 0–4% in `bench/`, about 3% in `mandelbrot.rb`) |

@@ -116,27 +116,58 @@ kenny:
 
 The image needs the project's Ruby, a C compiler and Rust (`cargo`).
 
-## What the build costs
+## What the build costs, and how to pay it once
 
-`kenny test` compiles the suite, the application and its gems each time: about 8 seconds for a
-small gem's suite and 80 for `examples/blog8` (a Rails 8.1 application) on an M4 Pro; it uses
-one core. `kenny test -o tmp/tests` keeps the binary, and it can be cached with a key over
-everything that goes into it:
+`kenny test` compiles the suite, the application and its gems: about 8 seconds for a small
+gem's suite and 71 for `examples/blog8` (a Rails 8.1 application) on an M4 Pro, on one core.
+That doesn't have to happen on every run. `kenny test -o tmp/kenny-tests` keeps the binary,
+and a kept binary follows the project: when it starts it compares the project's own files
+with what it was built from and compiles the changed ones as they are required (new files
+are found as under CRuby). It only has to be built again when something outside the
+project's files changes, so that is its cache key:
 
 ```yaml
       - uses: actions/cache@v5
         id: tests
         with:
           path: tmp/kenny-tests
-          key: kenny-tests-${{ runner.os }}-${{ hashFiles('.kenny/Cargo.lock', '.ruby-version', 'Gemfile.lock', '**/*.rb', '**/*.erb', 'config/**') }}
+          key: kenny-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.kenny/Cargo.lock', '.ruby-version', 'Gemfile.lock') }}
       - if: steps.tests.outputs.cache-hit != 'true'
         run: .kenny/target/release/kenny test -o tmp/kenny-tests
       - run: tmp/kenny-tests --seed 1234
 ```
 
-That saves the build only when a job is run again on the same files: a change to any Ruby file
-is a new build. Splitting a suite over several jobs works as with CRuby: build once, pass the
-binary on as an artifact, and give each job its share of the files as arguments.
+- The binary holds the absolute paths of the files it was built from: run it in the same
+  directory (GitHub Actions checks a repository out at one path; on GitLab set
+  `GIT_CLONE_PATH` if the runner's build directory varies).
+- Changed files are compiled at startup of the run that needs them, each time: with many
+  changed files (a long-lived cache key and a big refactoring) a rebuild is the faster run.
+  `KENNY_VERBOSE=1` lists them.
+- A change of `BUNDLE_WITHOUT`, or of gems installed from a path outside the project, needs a
+  rebuild too: put what applies into the key.
+
+Splitting a suite over several jobs works as with CRuby: build once, pass the binary on as
+an artifact, and give each job its share of the files as arguments.
+
+## What to expect of the run itself
+
+Measured on an M4 Pro with Ruby 3.4.13 (no YJIT), one process:
+
+| Suite | CRuby | Kenny |
+|---|---|---|
+| RSpec, 5,000 examples of plain Ruby | 2.8 s | 2.5 to 2.9 s |
+| Minitest, 5,000 tests of plain Ruby | 2.1 to 2.3 s | 2.0 to 2.7 s |
+| The same with `parallelize_me!`, 12 threads | 2.1 s | 1.0 to 1.2 s (3x the CPU time) |
+| Rails' activesupport tests | 5.4 to 6.3 s | 5.6 to 7.4 s |
+| `examples/blog8`, 22 tests (bootsnap's cache warm) | 0.5 s | 1.6 s |
+
+So a suite doesn't get faster today by moving it to Kenny as it is. On the Rails application
+both parts are slower: the 170 MB binary takes 1.1 s to boot where CRuby with bootsnap takes
+0.4, and the 22 tests take 0.5 s where CRuby takes 0.1 (why hasn't been looked into). Where
+Kenny is ahead is threads: they run on all cores, so tests that are safe
+to run in parallel threads (Minitest's `parallelize_me!`, Rails' `parallelize(with:
+:threads)`) scale without the cost of forked workers, where CRuby's global lock gives
+nothing. Rails' default process workers run under Kenny as under CRuby.
 
 ## When the two runs differ
 
