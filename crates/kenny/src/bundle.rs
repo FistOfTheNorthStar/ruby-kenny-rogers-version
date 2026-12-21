@@ -325,10 +325,19 @@ fn bundle_config(root: &Path, key: &str) -> Option<String> {
     })
 }
 
+static DEFAULT_WITHOUT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// The groups left out when neither the environment nor `.bundle/config` sets BUNDLE_WITHOUT:
+/// `development:test` for a program, `development` for a test suite (`kenny test`).
+pub fn default_without(groups: &'static str) {
+    let _ = DEFAULT_WITHOUT.set(groups);
+}
+
 fn group_settings(root: &Path) -> (Vec<String>, Vec<String>) {
     let split = |s: &str| s.split([':', ' ', ',']).filter(|x| !x.is_empty()).map(|x| x.to_string()).collect::<Vec<_>>();
     let from_config = |key: &str| bundle_config(root, key);
-    let without = std::env::var("BUNDLE_WITHOUT").ok().or_else(|| from_config("BUNDLE_WITHOUT")).unwrap_or_else(|| "development:test".into());
+    let default = DEFAULT_WITHOUT.get().copied().unwrap_or("development:test");
+    let without = std::env::var("BUNDLE_WITHOUT").ok().or_else(|| from_config("BUNDLE_WITHOUT")).unwrap_or_else(|| default.into());
     let with = std::env::var("BUNDLE_WITH").ok().or_else(|| from_config("BUNDLE_WITH")).unwrap_or_default();
     (split(&without), split(&with))
 }

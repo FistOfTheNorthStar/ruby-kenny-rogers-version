@@ -1,0 +1,125 @@
+
+Randomized with seed 5
+.........FF.FF.FF...*....F..*...F.
+
+Pending: (Failures listed here are expected and do not affect your suite's status)
+
+  1) Cart pending that fails
+     # No reason given
+     Failure/Error: expect(filled.discount(10)).to eq(0)
+
+       expected: 0
+            got: 1395.0
+
+       (compared using ==)
+     # ./spec/cart_spec.rb:39:in 'block (2 levels) in <top (required)>'
+
+  2) Cart is skipped
+     # not now
+     # ./spec/cart_spec.rb:41
+
+Failures:
+
+  1) Cart uses doubles
+     Failure/Error: expect(logger).to receive(:info).with("total 1550").twice
+
+       (Double "logger").info("total 1550")
+           expected: 2 times with arguments: ("total 1550")
+           received: 1 time with arguments: ("total 1550")
+     # ./spec/cart_spec.rb:31:in 'block (2 levels) in <top (required)>'
+
+  2) Cart fails on a multi-line string diff
+     Failure/Error: expect(filled.names.join("\n") + "\n").to eq("tea\ncup\n")
+
+       expected: "tea\ncup\n"
+            got: "tea\nmug\n"
+
+       (compared using ==)
+
+       Diff:
+       @@ -1,2 +1,2 @@
+        tea
+       -cup
+       +mug
+     # ./spec/cart_spec.rb:19:in 'block (2 levels) in <top (required)>'
+
+  3) Cart fails on a number
+     Failure/Error: expect(filled.total).to eq(1551)
+
+       expected: 1551
+            got: 1550
+
+       (compared using ==)
+     # ./spec/cart_spec.rb:13:in 'block (2 levels) in <top (required)>'
+
+  4) Cart aggregates
+     Got 2 failures:
+
+     4.1) Failure/Error: expect(filled.total).to be > 2000
+
+            expected: > 2000
+                 got:   1550
+          # ./spec/cart_spec.rb:35:in 'block (2 levels) in <top (required)>'
+
+     4.2) Failure/Error: expect(filled.names).to include("spoon")
+            expected ["tea", "mug"] to include "spoon"
+          # ./spec/cart_spec.rb:36:in 'block (2 levels) in <top (required)>'
+
+  5) Cart errors with NoMethodError
+     Failure/Error: def cheapest = @items.min_by(&:price).nmae
+
+     NoMethodError:
+       undefined method 'nmae' for an instance of Cart::Item
+     # ./lib/cart.rb:13:in 'Cart#cheapest'
+     # ./spec/cart_spec.rb:22:in 'block (2 levels) in <top (required)>'
+
+  6) Cart fails on a hash diff
+     Failure/Error: expect(filled.to_h).to eq({ items: [{ name: "tea", price: 300, qty: 2 }, { name: "mug", price: 900, qty: 1 }], total: 1550 })
+
+       expected: {items: [{name: "tea", price: 300, qty: 2}, {name: "mug", price: 900, qty: 1}], total: 1550}
+            got: {items: [{name: "tea", price: 300, qty: 2}, {name: "mug", price: 950, qty: 1}], total: 1550}
+
+       (compared using ==)
+
+       Diff:
+       @@ -1,2 +1,2 @@
+       -:items => [{name: "tea", price: 300, qty: 2}, {name: "mug", price: 900, qty: 1}],
+       +:items => [{name: "tea", price: 300, qty: 2}, {name: "mug", price: 950, qty: 1}],
+        :total => 1550,
+     # ./spec/cart_spec.rb:16:in 'block (2 levels) in <top (required)>'
+
+  7) Cart fails a multi-line expectation
+     Failure/Error:
+       expect(filled.names)
+         .to contain_exactly("tea",
+                             "cup")
+
+       expected collection contained:  ["cup", "tea"]
+       actual collection contained:    ["mug", "tea"]
+       the missing elements were:      ["cup"]
+       the extra elements were:        ["mug"]
+     # ./spec/cart_spec.rb:26:in 'block (2 levels) in <top (required)>'
+
+  8) Cart with shared examples costs 301
+     Failure/Error: shared_examples "priced" do |n| it("costs #{n}") { expect(filled.items.map(&:price)).to include(n) } end
+       expected [300, 950] to include 301
+     Shared Example Group: "priced" called from ./spec/cart_spec.rb:46
+     # ./spec/cart_spec.rb:44:in 'block (4 levels) in <top (required)>'
+
+Finished in X
+34 examples, 8 failures, 2 pending
+
+Failed examples:
+
+rspec ./spec/cart_spec.rb:29 # Cart uses doubles
+rspec ./spec/cart_spec.rb:18 # Cart fails on a multi-line string diff
+rspec ./spec/cart_spec.rb:12 # Cart fails on a number
+rspec ./spec/cart_spec.rb:34 # Cart aggregates
+rspec ./spec/cart_spec.rb:21 # Cart errors with NoMethodError
+rspec ./spec/cart_spec.rb:15 # Cart fails on a hash diff
+rspec ./spec/cart_spec.rb:24 # Cart fails a multi-line expectation
+rspec './spec/cart_spec.rb[1:13:2]' # Cart with shared examples costs 301
+
+Randomized with seed 5
+
+exit 1

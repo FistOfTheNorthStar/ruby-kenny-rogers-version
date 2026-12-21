@@ -8,6 +8,7 @@ mod cext;
 mod ruby;
 mod embed;
 mod prism;
+mod test_cmd;
 
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
@@ -15,6 +16,7 @@ use std::process::{exit, Command};
 const USAGE: &str = "usage:
   kenny build <file.rb> [-o <output>] [-I <dir>]... [--ext <dir>]... [--embed <dir> | --no-embed]
   kenny run <file.rb> [-I <dir>]... [--ext <dir>]... [-- args...]
+  kenny test [--rspec | --rails | --minitest] [-o <output>] [-I <dir>]... [--ext <dir>]... [args...]
   kenny --version
 
   -I <dir>      add a load path: `require \"x\"` compiles <dir>/x.rb into the binary
@@ -27,7 +29,14 @@ const USAGE: &str = "usage:
                 config.ru is its directory. At runtime the binary reads those files from
                 itself; everything else under <dir> (database, log/, tmp/) is in the
                 directory it is started in (or $KENNY_APP_ROOT)
-  --no-embed    don't embed files: read them from where they are at build time";
+  --no-embed    don't embed files: read them from where they are at build time
+
+  kenny test    build the test suite of the project in the current directory (RSpec in
+                spec/, a Rails application's or Minitest tests in test/) and run it with
+                args, as `bundle exec rspec`, `bin/rails test` or `rake test` would. With
+                -o it only builds the binary: run that with the arguments (and keep it, in
+                CI, for as long as the project's files don't change). The gems of the
+                development group are left out unless BUNDLE_WITHOUT says otherwise";
 
 const RUBY_H: &str = include_str!("../../../include/ruby.h");
 const CAPI_SHIM: &str = include_str!("../../../include/kenny_capi.c");
@@ -186,10 +195,20 @@ struct Opts {
     no_embed: bool,
     /// `kenny run`: build into a temporary file and run it (no build chatter)
     running: bool,
+    /// `kenny test`: a file in the project's directory, which the generated entry is outside of
+    project: Option<PathBuf>,
+}
+
+impl Opts {
+    /// The file whose directory (or one above it) has the program's Gemfile.lock and
+    /// .ruby-version.
+    fn anchor(&self) -> &Path {
+        self.project.as_deref().unwrap_or(&self.src)
+    }
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
-    let mut o = Opts { src: PathBuf::new(), out: None, load_paths: Vec::new(), exts: Vec::new(), run_args: Vec::new(), embed: None, no_embed: false, running: false };
+    let mut o = Opts { src: PathBuf::new(), out: None, load_paths: Vec::new(), exts: Vec::new(), run_args: Vec::new(), embed: None, no_embed: false, running: false, project: None };
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -281,7 +300,7 @@ fn ext_list(o: &Opts, gem_exts: &[bundle::GemExt], work: &Path) -> Result<Vec<ce
 /// Write the overlay files into `overlay` and work out the compiler options: the overlay,
 /// the -I dirs, the locked gems of a Bundler project, then the standard library.
 fn compile_options(o: &Opts, overlay: &Path) -> Result<(kenny_compiler::Options, prism::Pairing, Vec<bundle::GemExt>), String> {
-    ruby::select(&o.src);
+    ruby::select(o.anchor());
     std::fs::create_dir_all(overlay).map_err(|e| e.to_string())?;
     for (name, src) in OVERLAY {
         let path = overlay.join(name);
@@ -297,7 +316,7 @@ fn compile_options(o: &Opts, overlay: &Path) -> Result<(kenny_compiler::Options,
     let mut psych_version = None;
     let mut gem_exts = Vec::new();
     let mut bundle_rb = String::from("module Bundler\n  module Kenny\n    ROOT = nil\n    GEMFILE = nil\n    LOCKFILE = nil\n    WITHOUT = [].freeze\n    REPLACED = [].freeze\n    DEPENDENCIES = [].freeze\n    SPECS = [].freeze\n  end\nend\n");
-    if let Some(lock) = bundle::find_lockfile(&o.src) {
+    if let Some(lock) = bundle::find_lockfile(o.anchor()) {
         let b = bundle::resolve(&lock)?;
         if std::env::var_os("KENNY_QUIET").is_none() {
             eprintln!(
@@ -374,7 +393,7 @@ fn compile_options(o: &Opts, overlay: &Path) -> Result<(kenny_compiler::Options,
     load_paths.extend(stdlib.clone());
     // then the gems that left the standard library (csv, bigdecimal ... in Ruby 3.4), which
     // Ruby lets you require without a Gemfile (with one, as with Bundler, they must be in it)
-    let bundled = bundle::find_lockfile(&o.src).is_none();
+    let bundled = bundle::find_lockfile(o.anchor()).is_none();
     if bundled && std::env::var_os("KENNY_NO_SYSTEM_STDLIB").is_none() && std::env::var_os("KENNY_STDLIB").is_none() {
         load_paths.extend(ruby::get().map(|r| r.bundled_gem_libs()).unwrap_or_default());
     }
@@ -813,6 +832,62 @@ fn main() {
                 Err(e) => fail(format!("failed to run {}: {e}", out.display())),
             }
         }
+        Some("test") => test(&args[2..]).unwrap_or_else(|e| fail(e)),
         _ => fail(USAGE.into()),
+    }
+}
+
+/// `kenny test` (see test_cmd.rs): build the test binary of the project in the current
+/// directory; without -o, run it with the remaining arguments and exit with its status.
+fn test(args: &[String]) -> Result<(), String> {
+    let t = test_cmd::parse(args)?;
+    let root = std::env::current_dir().map_err(|e| e.to_string())?;
+    // (any file of the project: its directory is where the lock file is looked for first)
+    let anchor = root.join("Gemfile");
+    let lock = bundle::find_lockfile(&anchor);
+    let framework = match t.framework {
+        Some(f) => f,
+        None => test_cmd::detect(&root, lock.as_deref())?,
+    };
+    // Bundler's test group goes in; the development-only gems (debuggers, linters, consoles)
+    // stay out unless the project or the environment sets BUNDLE_WITHOUT
+    bundle::default_without("development");
+    let running = t.out.is_none();
+    if running && std::env::var_os("KENNY_VERBOSE").is_none() {
+        // nothing but the suite's own output (-o shows the build's warnings)
+        unsafe { std::env::set_var("KENNY_QUIET", "1") };
+    }
+    let work = std::env::temp_dir().join(format!("kenny-test-{}", std::process::id()));
+    // The entry is compiled as bin/<command>, from `work`: the name `$0` and its frames carry.
+    let entry = PathBuf::from("bin").join(framework.command());
+    std::fs::create_dir_all(work.join("bin")).map_err(|e| e.to_string())?;
+    std::fs::write(work.join(&entry), framework.entry(&root, lock.is_some())).map_err(|e| format!("{}: {e}", entry.display()))?;
+    // the tests and the project's lib/ are compiled in, and on $LOAD_PATH as with `ruby -I`
+    let mut load_paths: Vec<PathBuf> = t.load_paths.iter().map(|p| root.join(p)).collect();
+    for dir in [framework.dir(), "lib"] {
+        let dir = root.join(dir);
+        if dir.is_dir() && !load_paths.contains(&dir) {
+            load_paths.push(dir);
+        }
+    }
+    let exts = t.exts.iter().map(|p| root.join(p)).collect();
+    let o = Opts { src: entry, out: None, load_paths, exts, run_args: Vec::new(), embed: None, no_embed: true, running, project: Some(anchor) };
+    let out = t.out.as_ref().map(|p| root.join(p)).unwrap_or_else(|| work.join("tests"));
+    let built = std::env::set_current_dir(&work).map_err(|e| e.to_string()).and_then(|_| build(&o, &out));
+    let status = match built {
+        Ok(_) if running => Some(Command::new(&out).args(&t.args).current_dir(&root).status()),
+        Ok(_) => None,
+        Err(e) => {
+            let _ = std::env::set_current_dir(&root);
+            let _ = std::fs::remove_dir_all(&work);
+            return Err(e);
+        }
+    };
+    let _ = std::env::set_current_dir(&root);
+    let _ = std::fs::remove_dir_all(&work);
+    match status {
+        None => Ok(()),
+        Some(Ok(s)) => exit(s.code().unwrap_or(1)),
+        Some(Err(e)) => Err(format!("failed to run {}: {e}", out.display())),
     }
 }

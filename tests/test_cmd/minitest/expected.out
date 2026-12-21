@@ -1,0 +1,102 @@
+Run options: --seed 3 -v
+
+# Running:
+
+Cart#test_0002_fails = X s = F
+Cart#test_0001_is empty = X s = .
+CartTest#test_gen_19 = X s = .
+CartTest#test_gen_1 = X s = .
+CartTest#test_gen_8 = X s = .
+CartTest#test_raises = X s = .
+CartTest#test_gen_4 = X s = .
+CartTest#test_gen_18 = X s = .
+CartTest#test_gen_17 = X s = .
+CartTest#test_fail_number = X s = F
+CartTest#test_gen_2 = X s = .
+CartTest#test_fail_hash = X s = F
+CartTest#test_gen_3 = X s = .
+CartTest#test_skip = X s = S
+CartTest#test_gen_11 = X s = .
+CartTest#test_gen_16 = X s = .
+CartTest#test_gen_0 = X s = .
+CartTest#test_gen_9 = X s = .
+CartTest#test_gen_10 = X s = .
+CartTest#test_gen_6 = X s = .
+CartTest#test_gen_13 = X s = .
+CartTest#test_gen_15 = X s = .
+CartTest#test_wrong_raise = X s = F
+CartTest#test_gen_5 = X s = .
+CartTest#test_gen_7 = X s = .
+CartTest#test_error = X s = E
+CartTest#test_gen_12 = X s = .
+CartTest#test_total = X s = .
+CartTest#test_fail_string_diff = X s = F
+CartTest#test_output = X s = F
+CartTest#test_mock = X s = .
+CartTest#test_gen_14 = X s = .
+
+Finished in X
+
+  1) Failure:
+Cart#test_0002_fails [test/cart_test.rb:24]:
+Expected: 3
+  Actual: 0
+
+  2) Failure:
+CartTest#test_fail_number [test/cart_test.rb:5]:
+Expected: 1551
+  Actual: 1550
+
+  3) Failure:
+CartTest#test_fail_hash [test/cart_test.rb:6]:
+--- expected
++++ actual
+@@ -1 +1 @@
+-{items: [], total: 0}
++{items: [{name: "tea", price: 300, qty: 2}, {name: "mug", price: 950, qty: 1}], total: 1550}
+
+
+  4) Skipped:
+CartTest#test_skip [test/cart_test.rb:9]:
+later
+
+  5) Failure:
+CartTest#test_wrong_raise [test/cart_test.rb:11]:
+[KeyError] exception expected, not
+Class: <ArgumentError>
+Message: <"qty must be positive">
+---Backtrace---
+/Users/kaarlekuvik/Projects/ruby-kenny-rogers-version/tests/test_cmd/minitest/lib/cart.rb:6:in 'Cart#add'
+/Users/kaarlekuvik/Projects/ruby-kenny-rogers-version/tests/test_cmd/minitest/test/cart_test.rb:11:in 'block in CartTest#test_wrong_raise'
+---------------
+
+  6) Error:
+CartTest#test_error:
+NoMethodError: undefined method 'nmae' for an instance of Cart::Item
+    lib/cart.rb:13:in 'Cart#cheapest'
+    test/cart_test.rb:8:in 'CartTest#test_error'
+
+  7) Failure:
+CartTest#test_fail_string_diff [test/cart_test.rb:7]:
+--- expected
++++ actual
+@@ -1,3 +1,3 @@
+ "tea
+-cup
++mug
+ "
+
+
+  8) Failure:
+CartTest#test_output [test/cart_test.rb:12]:
+In stdout.
+--- expected
++++ actual
+@@ -1,2 +1,2 @@
+-"hi
++"ho
+ "
+
+
+32 runs, 30 assertions, 6 failures, 1 errors, 1 skips
+exit 1

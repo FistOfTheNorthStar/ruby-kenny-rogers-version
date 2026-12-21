@@ -1,5 +1,6 @@
 #!/bin/sh
-# Compile every tests/ruby/*.rb with Kenny and compare against the expected output.
+# Compile every tests/ruby/*.rb with Kenny and compare against the expected output; then the
+# Bundler projects in tests/bundle and the test suites in tests/test_cmd (`kenny test`).
 #
 #   tests/run.sh          build against the Ruby .ruby-version names (3.4)
 #   tests/run.sh 4.0      build against an installed Ruby 4.0 (or 4.0.7, 3.4.11 ...)
@@ -65,6 +66,15 @@ for d in tests/bundle/*/; do
   exp=$(expected "${d}test")
   got=$(cd "$d" && KENNY_QUIET=1 ../../../target/release/kenny run test.rb 2>&1)
   if [ "$got" = "$(cat "$exp")" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $f"; printf '%s\n' "$got" | diff "$exp" - | head -20; fi
+done
+# `kenny test` projects (tests/test_cmd/*/): the suite's output and exit status under Kenny, run
+# with the arguments in `args`, against expected.out: CRuby's for the project's own test
+# command (tests/test_cmd/expected.sh writes it), run times masked
+. tests/test_cmd/mask.sh
+for d in tests/test_cmd/*/; do
+  [ -f "${d}args" ] || continue
+  got=$(cd "$d" && { ../../../target/release/kenny test $(cat args) 2>&1; echo "exit $?"; } | sed "$mask")
+  if [ "$got" = "$(cat "${d}expected.out")" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL ${d}"; printf '%s\n' "$got" | diff "${d}expected.out" - | head -20; fi
 done
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

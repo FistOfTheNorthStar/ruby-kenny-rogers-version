@@ -83,7 +83,8 @@ loaded after `setup`, as in CRuby. The differences:
   `object_id` and the default `hash` are derived from the address, and an object whose
   `object_id` or identity hash was ever taken is never moved.
 - **Gems are resolved at build time.** With a `Gemfile.lock`, `kenny build` compiles the locked
-  gems of the groups not in `BUNDLE_WITHOUT` (default `development:test`); in the binary,
+  gems of the groups not in `BUNDLE_WITHOUT` (default `development:test`; `kenny test` leaves
+  out only `development`); in the binary,
   `require "bundler/setup"` and `Bundler.require(*groups)` use that build-time resolution.
   Application servers in the Gemfile (Puma, Unicorn, ...) are left out: the binary is the
   server. `require "bootsnap/setup"` does nothing (there is nothing to cache).
