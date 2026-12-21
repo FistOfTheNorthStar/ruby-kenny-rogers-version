@@ -694,8 +694,9 @@ An uncaught exception and a failed request always print the full backtrace.
 
 ## Roadmap
 
-1. Memory on many cores: serving on 12 takes about 1.5x the memory of one; bring it well
-   under that without the throughput a smaller young generation gives up. Measured on
+1. Cheaper collections on many cores, so that a smaller young generation costs no
+   throughput: serving on 12 cores takes about 1.5x the memory of one, and what is left of
+   the gap is the young generation. Measured on
    macOS with the blog (`ruby bench/server_memory.rb`: peak RSS over 40,000 requests): ~134 MB
    on 1 core, ~182 on 2, ~187 on 4, ~199 on 12. The gap opens with the second core, not per
    core: from two cores up the young generation is 4 times one core's (the multiplier counts
@@ -727,7 +728,7 @@ An uncaught exception and a failed request always print the full backtrace.
    throughout takes ~280 MB. As many request threads as cores (`KENNY_SERVER_THREADS=12`)
    served 4-8% more requests on 12 cores in two runs of three, at 2 MB less, but two on 2
    cores served 18% fewer; `KENNY_SERVER_THREADS=0` now serves about a third fewer on 12
-   ([#43](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/43))
+   (measured for [#43](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/43))
 2. OpenSSL: no DSA, DH or X25519 keys
    ([#51](https://github.com/FistOfTheNorthStar/ruby-kenny-rogers-version/issues/51))
 3. Ripper: lexer states of some tokens (spaces, heredoc ends) can differ from CRuby's, and
