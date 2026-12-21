@@ -74,7 +74,9 @@ jobs:
         run: |
           for t in sqlite_threads compaction_unwind compaction_audited; do
             echo "== $t"
-            KENNY_RUBY="$(command -v ruby)" KENNY_GC_COMPACT_STATS=2 target/release/kenny run tests/ruby/$t.rb > /tmp/why.txt 2>&1 || true
+            flags=$(sed -n 's/^# kenny-run-flags: //p' tests/ruby/$t.rb | head -1)
+            eval "set -- $flags"
+            KENNY_RUBY="$(command -v ruby)" KENNY_GC_COMPACT_STATS=2 target/release/kenny run tests/ruby/$t.rb "$@" > /tmp/why.txt 2>&1 || true
             grep -a '^\[gc\]\|^\[compact' /tmp/why.txt | cut -c1-1500 | sort | uniq -c | sort -rn | head -12
             grep -av '^\[gc\]\|^\[compact' /tmp/why.txt | tail -4 | cut -c1-300
           done
