@@ -7,11 +7,12 @@
 //!
 //! Every stack a collection looks at is stopped at a call (a safepoint, a blocking call, a
 //! thread switch), so the table row at each return address is all it takes: no prologue or
-//! epilogue is ever in the way, and there are no signal frames. A row that isn't "the
-//! caller's stack pointer is sp or fp plus n; the return address and the caller's frame
-//! pointer are n off that, or unchanged" ends the walk there, and so does an address without
-//! unwind information: the walk is then broken, and its caller treats the stack as it does
-//! one whose frame-pointer chain breaks.
+//! epilogue is ever in the way, and there are no signal frames. The rows it follows: the
+//! caller's stack pointer is sp or fp plus n, or the word at sp or fp plus n (a frame that
+//! realigned its stack keeps it there); the return address and the caller's frame pointer
+//! are n off that, in a word n off this frame's sp or fp, or unchanged. Any other row ends
+//! the walk there, and so does an address without unwind information: the walk is then
+//! broken, and its caller treats the stack as it does one whose frame-pointer chain breaks.
 //!
 //! A walk is whole when it ends at the top of its stack: at a frame that reaches past the
 //! highest address the collector scans (a thread's own stack: `stack_base` lies in the
@@ -20,7 +21,7 @@
 //! the top of the stack, where its frame pointer points).
 
 use crate::stackmap::Here;
-use gimli::{BaseAddresses, CfaRule, EhFrame, EhFrameHdr, EndianSlice, NativeEndian, ParsedEhFrameHdr, Register, RegisterRule, UnwindContext, UnwindSection};
+use gimli::{BaseAddresses, CfaRule, EhFrame, EhFrameHdr, EndianSlice, NativeEndian, Operation, ParsedEhFrameHdr, Register, RegisterRule, UnwindContext, UnwindExpression, UnwindSection};
 use rustc_hash::FxHashMap;
 use std::sync::Mutex;
 
@@ -47,25 +48,47 @@ enum Loc {
     Same,
     /// in the word this far from the caller's stack pointer
     At(i32),
+    /// in the word this far from this frame's frame pointer (true) or stack pointer
+    AtReg(bool, i32),
     /// nowhere: the outermost frame
     Undefined,
 }
 
-/// The table row for one address: the caller's stack pointer is `fp` or `sp` plus `cfa`.
+/// The table row for one address: the caller's stack pointer is `fp` or `sp` plus `cfa`, or
+/// with `indirect` the word at `fp` or `sp` plus `at`, plus `cfa` (a frame that realigned its
+/// stack; a coroutine's entry, whose caller is on the stack that resumed it).
 #[derive(Clone, Copy)]
 struct Rule {
     from_fp: bool,
-    /// the caller's stack pointer is read from memory instead (a coroutine's entry)
     indirect: bool,
+    at: i32,
     cfa: i32,
     ra: Loc,
     fp: Loc,
 }
 
+/// A row's expression of the one shape the compilers write for the above: a register plus
+/// an offset, then perhaps "the word there", then perhaps plus a constant. (register,
+/// offset, whether it reads the word, the constant)
+fn reg_expr(m: &Module, e: &UnwindExpression<usize>) -> Option<(Register, i64, bool, i64)> {
+    let enc = gimli::Encoding { address_size: 8, format: gimli::Format::Dwarf32, version: 4 };
+    let mut ops = e.get(&m.eh_frame).ok()?.operations(enc);
+    let Some(Operation::RegisterOffset { register, offset, .. }) = ops.next().ok()? else { return None };
+    let (mut deref, mut plus) = (false, 0i64);
+    while let Some(op) = ops.next().ok()? {
+        match op {
+            Operation::Deref { size: 8, space: false, .. } if !deref && plus == 0 => deref = true,
+            Operation::PlusConstant { value } => plus = plus.checked_add(i64::try_from(value).ok()?)?,
+            _ => return None,
+        }
+    }
+    Some((register, offset, deref, plus))
+}
+
 struct State {
     modules: Vec<Module>,
-    /// (address, its rule), None for an address without a usable row
-    rules: FxHashMap<usize, Option<Rule>>,
+    /// (address, its rule, or why the walk can't go on from there)
+    rules: FxHashMap<usize, Result<Rule, &'static str>>,
     ctx: Box<UnwindContext<usize>>,
     /// the objects loaded when `modules` was read (dl_phdr_info's `dlpi_adds`)
     adds: u64,
@@ -118,33 +141,44 @@ fn load(st: &mut Option<State>) {
     *st = Some(State { modules: found.0, rules: FxHashMap::default(), ctx: Box::new(UnwindContext::new()), adds: found.1 });
 }
 
-fn row(m: &Module, ctx: &mut UnwindContext<usize>, pc: usize) -> Option<Rule> {
+fn row(m: &Module, ctx: &mut UnwindContext<usize>, pc: usize) -> Result<Rule, &'static str> {
     let (sp, fp, ra) = REGS;
-    let table = m.hdr.table()?;
-    let row = table.unwind_info_for_address(&m.eh_frame, &m.bases, ctx, pc as u64, EhFrame::cie_from_offset).ok()?;
-    let (from_fp, cfa) = match *row.cfa() {
-        CfaRule::RegisterAndOffset { register, offset } if register == sp => (false, offset),
-        CfaRule::RegisterAndOffset { register, offset } if register == fp => (true, offset),
-        CfaRule::Expression(_) => return Some(Rule { from_fp: false, indirect: true, cfa: 0, ra: Loc::Undefined, fp: Loc::Undefined }),
-        _ => return None,
+    let row = m.hdr.table().and_then(|t| t.unwind_info_for_address(&m.eh_frame, &m.bases, ctx, pc as u64, EhFrame::cie_from_offset).ok()).ok_or("no unwind information")?;
+    let base = |r: Register| if r == sp { Some(false) } else if r == fp { Some(true) } else { None };
+    let small = |n: i64| i32::try_from(n).ok();
+    const CFA: &str = "a row whose rule for the caller's stack pointer this walk can't follow";
+    let (from_fp, indirect, at, cfa) = match row.cfa() {
+        CfaRule::RegisterAndOffset { register, offset } => (base(*register).ok_or(CFA)?, false, 0, small(*offset).ok_or(CFA)?),
+        CfaRule::Expression(e) => match reg_expr(m, e).ok_or(CFA)? {
+            (r, off, true, plus) => (base(r).ok_or(CFA)?, true, small(off).ok_or(CFA)?, small(plus).ok_or(CFA)?),
+            (r, off, false, plus) => (base(r).ok_or(CFA)?, false, 0, off.checked_add(plus).and_then(small).ok_or(CFA)?),
+        },
     };
     let loc = |r: Register| {
         Some(match row.register(r) {
             None | Some(RegisterRule::SameValue) => Loc::Same,
-            Some(RegisterRule::Offset(n)) => Loc::At(i32::try_from(n).ok()?),
+            Some(RegisterRule::Offset(n)) => Loc::At(small(n)?),
             Some(RegisterRule::Undefined) => Loc::Undefined,
+            Some(RegisterRule::Expression(e)) => match reg_expr(m, &e)? {
+                (r, off, false, plus) => Loc::AtReg(base(r)?, small(off.checked_add(plus)?)?),
+                _ => return None,
+            },
             _ => return None,
         })
     };
-    Some(Rule { from_fp, indirect: false, cfa: i32::try_from(cfa).ok()?, ra: loc(ra)?, fp: loc(fp)? })
+    const REG: &str = "a row whose rule for the return address or the frame pointer this walk can't follow";
+    Ok(Rule { from_fp, indirect, at, cfa, ra: loc(ra).ok_or(REG)?, fp: loc(fp).ok_or(REG)? })
 }
 
 impl State {
-    fn rule(&mut self, pc: usize) -> Option<Rule> {
+    fn rule(&mut self, pc: usize) -> Result<Rule, &'static str> {
         if let Some(&r) = self.rules.get(&pc) {
             return r;
         }
-        let r = self.modules.iter().find(|m| m.code.iter().any(|&(s, e)| pc >= s && pc < e)).and_then(|m| row(m, &mut self.ctx, pc));
+        let r = match self.modules.iter().find(|m| m.code.iter().any(|&(s, e)| pc >= s && pc < e)) {
+            Some(m) => row(m, &mut self.ctx, pc),
+            None => Err("an address in no loaded object with unwind tables"),
+        };
         if self.rules.len() >= 1 << 16 {
             self.rules.clear();
         }
@@ -216,14 +250,18 @@ pub fn walk_in(compiled: &crate::backtrace::Compiled, at: Here, hi: usize, mut f
             (cfa, ret, caller_fp) = (fp + 16, r, next);
         } else {
             // (a return address can be the end of its function: the row is the call's)
-            let Some(rule) = st.rule(pc.wrapping_sub(1)) else { return broken("no unwind information, or a row this walk can't follow") };
-            if rule.indirect {
+            let rule = match st.rule(pc.wrapping_sub(1)) {
+                Ok(r) => r,
+                Err(why) => return broken(why),
+            };
+            if rule.indirect && rule.from_fp && fp >= sp && fp < hi && hi - fp <= 32 {
                 // a coroutine's entry: its frame pointer is at the link to the stack that
                 // resumed it, right under the top of this one
-                return (fp >= sp && fp < hi && hi - fp <= 32) || broken("a row that reads the caller's stack pointer from memory");
+                return true;
             }
             let base = if rule.from_fp { fp } else { sp };
-            let Some(c) = base.checked_add_signed(rule.cfa as isize).filter(|&c| c % 8 == 0 && c >= sp) else { return broken("the caller's stack pointer is off the stack") };
+            let c = if rule.indirect { base.checked_add_signed(rule.at as isize).and_then(read) } else { Some(base) };
+            let Some(c) = c.and_then(|c| c.checked_add_signed(rule.cfa as isize)).filter(|&c| c % 8 == 0 && c >= sp) else { return broken("the caller's stack pointer is off the stack") };
             if c > hi {
                 // the frame that reaches past the top of what the collector scans
                 return true;
@@ -231,6 +269,7 @@ pub fn walk_in(compiled: &crate::backtrace::Compiled, at: Here, hi: usize, mut f
             let slot = |l: Loc, same: Option<usize>| match l {
                 Loc::Same => same,
                 Loc::At(o) => c.checked_add_signed(o as isize).and_then(read),
+                Loc::AtReg(from_fp, o) => (if from_fp { fp } else { sp }).checked_add_signed(o as isize).and_then(read),
                 Loc::Undefined => Some(0),
             };
             // (only the innermost frame can still have its return address in the link
