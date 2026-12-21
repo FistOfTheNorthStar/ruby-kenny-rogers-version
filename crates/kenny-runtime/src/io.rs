@@ -2653,14 +2653,6 @@ fn k_exec(a: &[V]) -> V {
     let e = spec.cmd.exec();
     io_fail(&e, None, &spec.label)
 }
-fn print_uncaught() {
-    if let Throw::Raise(e) = pst().pending {
-        pst().pending = Throw::None;
-        let m = send(e, sym("message"), &[], QNIL);
-        let msg = if is_str(m) { bstr(&rstr(m).b) } else { String::new() };
-        err_out(format!("{} ({})\n", msg, class_name(real_class(e))).as_bytes());
-    }
-}
 /// `Process._fork`: the fork itself, the pid (0 in the child). `fork` calls it as a method,
 /// as CRuby 3.1+ does, so what is prepended to it runs in both processes (ActiveSupport's
 /// ForkTracker: Rails' connection pools and other after-fork hooks).
@@ -2685,21 +2677,11 @@ fn k_fork(blk: V) -> V {
     let pid = if is_fix(r) { fix(r) } else { return r };
     if pid == 0 {
         if is_proc(blk) {
+            // the block is the child's program: at_exit handlers, the report of what it
+            // raised and its exit status are those of a program's end
             let r = call_block(blk, &[]);
-            let mut code = 0;
-            if r == UNDEF {
-                match pst().pending {
-                    // `exit n` in the child: its status, nothing printed
-                    Throw::Raise(e) if class_name(real_class(e)) == "SystemExit" => code = crate::kernel::system_exit_status(e),
-                    Throw::Raise(_) => {
-                        code = 1;
-                        print_uncaught();
-                    }
-                    _ => print_uncaught(),
-                }
-                pst().pending = Throw::None;
-            }
-            crate::abi::run_at_exit();
+            let ended = if r == UNDEF { std::mem::replace(&mut pst().pending, Throw::None) } else { Throw::None };
+            let code = crate::abi::finish_program(ended, None);
             flush_all();
             std::process::exit(code);
         }

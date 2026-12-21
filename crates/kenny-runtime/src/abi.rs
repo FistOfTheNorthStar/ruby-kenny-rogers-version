@@ -17,13 +17,49 @@ pub fn static_roots(out: &mut Vec<V>) {
     out.extend(crate::server::static_roots());
 }
 
-pub fn run_at_exit() {
+/// Runs the at_exit handlers, last registered first (also those a handler registers). A
+/// handler's own exception is reported at once and is `$!` for the handlers after it; as in
+/// CRuby its report leaves out a cause that was `$!` when the handler started (`ended`, what
+/// ended the program, or an earlier handler's exception: each gets or got its own report).
+/// Returns the status of the last handler that raised: `exit n` in one gives n, any other
+/// exception 1.
+fn run_at_exit(ended: V) -> Option<i32> {
+    let mut status = None;
+    let mut reported = crate::gc::RVec::from(vec![ended]);
     while let Some(p) = AT_EXIT.get().pop() {
-        let r = call_block(p, &[]);
-        if r == UNDEF {
-            report_uncaught();
+        if call_block(p, &[]) != UNDEF {
+            continue;
+        }
+        match pst().pending {
+            Throw::Raise(e) => {
+                pst().errinfo = e;
+                status = Some(report_uncaught_hiding(&reported));
+                reported.push(e);
+            }
+            Throw::Throw { .. } | Throw::Break { .. } => status = Some(report_uncaught()),
+            Throw::Return { tag, .. } if tag != 0 => status = Some(report_uncaught()),
+            _ => pst().pending = Throw::None,
         }
     }
+    status
+}
+
+/// The end of a program (or of a forked child's block), as CRuby orders it: the at_exit
+/// handlers run with `$!` set to the exception that ended it, and only then is that exception
+/// reported. `ended` is what the program left pending; `served` the built-in server's status
+/// if it ran. The exit status is that of the last handler that raised, else the program's
+/// (minitest/autorun runs the tests from a handler and exits from one registered in it).
+pub fn finish_program(ended: Throw, served: Option<i32>) -> i32 {
+    pst().pending = Throw::None;
+    let err = match ended {
+        Throw::Raise(e) => e,
+        _ => QNIL,
+    };
+    pst().errinfo = err;
+    let handlers = run_at_exit(err);
+    pst().pending = ended;
+    let code = report_uncaught();
+    handlers.or(served).unwrap_or(code)
 }
 
 /// Value used by keyword-argument helpers for "key not given".
@@ -110,23 +146,23 @@ pub unsafe extern "C" fn kn_start(
             let main_obj = r.main_obj;
             crate::thread::run_main(Box::new(move || {
                 let res = unsafe { toplevel(main_obj, 0, std::ptr::null(), QNIL) };
-                let mut code = 0;
+                let mut ended = Throw::None;
                 if res == UNDEF {
-                    match pst().pending {
-                        // (a top-level `return`, also from a block; one for a method that has
-                        // already returned is reported below)
-                        Throw::Return { tag: 0, .. } | Throw::Kill => pst().pending = Throw::None,
-                        _ => {
-                            code = report_uncaught();
-                        }
+                    ended = std::mem::replace(&mut pst().pending, Throw::None);
+                    // (a top-level `return`, also from a block; one for a method that has
+                    // already returned is reported at the end)
+                    if matches!(ended, Throw::Return { tag: 0, .. } | Throw::Kill) {
+                        ended = Throw::None;
                     }
                 }
-                if code == 0 {
-                    if let Some(c) = crate::server::maybe_serve() {
-                        code = c;
-                    }
-                }
-                run_at_exit();
+                // the server starts unless the program failed or exited with a failure
+                let ok = match ended {
+                    Throw::None => true,
+                    Throw::Raise(e) => is_system_exit(e) && crate::kernel::system_exit_status(e) == 0,
+                    _ => false,
+                };
+                let served = if ok { crate::server::maybe_serve() } else { None };
+                let code = finish_program(ended, served);
                 flush_out();
                 *CODE.get() = code;
                 QNIL
@@ -144,12 +180,22 @@ pub unsafe extern "C" fn kn_start(
     handle.join().unwrap_or(1)
 }
 
+fn is_system_exit(e: V) -> bool {
+    is_a(e, rt().c.exception) && class_name(real_class(e)) == "SystemExit"
+}
+
 fn report_uncaught() -> i32 {
+    report_uncaught_hiding(&[])
+}
+
+/// Reports what is pending (an exception with its backtrace and causes, except those in
+/// `hidden`) and returns the exit status it stands for.
+fn report_uncaught_hiding(hidden: &[V]) -> i32 {
     let r = rt();
     let pending = std::mem::replace(&mut pst().pending, Throw::None);
     let msg = match pending {
         Throw::Raise(e) => {
-            if is_a(e, r.c.exception) && class_name(real_class(e)) == "SystemExit" {
+            if is_system_exit(e) {
                 return crate::kernel::system_exit_status(e);
             }
             // CRuby loads did_you_mean at startup; here it loads when first needed, so an
@@ -159,7 +205,7 @@ fn report_uncaught() -> i32 {
                 pst().pending = Throw::None;
             }
             let hl = unsafe { libc::isatty(2) } == 1;
-            let out = match crate::kernel::full_message(e, hl, false) {
+            let out = match crate::kernel::full_message_hiding(e, hl, false, hidden) {
                 Some(m) => m,
                 None => {
                     pst().pending = Throw::None;

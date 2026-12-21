@@ -38,11 +38,11 @@ pub fn puts_to(args: &[V], w: &mut dyn FnMut(&[u8])) -> V {
     for &a in args {
         if is_ary(a) {
             // (rooted: `to_s` runs Ruby code, a collection may move the elements)
+            // (an empty Array prints nothing)
             let items = RVec::from(rary(a).v.clone());
-            if items.is_empty() {
-                w(b"\n");
+            if !items.is_empty() {
+                tri!(puts_to(&items, w));
             }
-            tri!(puts_to(&items, w));
             continue;
         }
         let s = match to_s(a) {
@@ -2106,9 +2106,14 @@ use tri_none;
 /// CRuby's `Exception#full_message` (and the report of an uncaught exception): the location,
 /// the detailed message, the backtrace, then each cause the same way. None if Ruby raised.
 pub fn full_message(e: V, highlight: bool, bottom: bool) -> Option<Vec<u8>> {
+    full_message_hiding(e, highlight, bottom, &[])
+}
+
+/// `full_message` with the causes cut off at any of `hidden` (see `abi::run_at_exit`).
+pub fn full_message_hiding(e: V, highlight: bool, bottom: bool, hidden: &[V]) -> Option<Vec<u8>> {
     let mut chain = vec![e];
     let mut c = ivar_get(e, sym("@__cause"));
-    while is_heap(c) && is_a(c, rt().c.exception) && !chain.contains(&c) {
+    while is_heap(c) && is_a(c, rt().c.exception) && !chain.contains(&c) && !hidden.contains(&c) {
         chain.push(c);
         c = ivar_get(c, sym("@__cause"));
     }
