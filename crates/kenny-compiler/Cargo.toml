@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-cranelift-codegen = "0.138.1"
+cranelift-codegen = "0.139.1"
 cranelift-frontend = "0.138.1"
 cranelift-jit = { version = "0.138.1", optional = true }
 cranelift-module = "0.138.1"
