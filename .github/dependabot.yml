@@ -1,6 +1,6 @@
 # Dependabot: weekly updates for the Cargo workspace and the GitHub Actions in CI.
 # The Gemfiles under tests/ and examples/ are fixtures that pin versions on purpose,
-# so the bundler ecosystem is left out.
+# so the bundler ecosystem gets security updates only (no weekly version updates).
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -22,4 +22,20 @@ updates:
       interval: weekly
     groups:
       actions:
+        patterns: ["*"]
+
+  # Security updates only: the limit of 0 turns version updates off, and a gem with an
+  # advisory is still bumped (needs "Dependabot security updates" on in the repo settings).
+  - package-ecosystem: bundler
+    directories:
+      - /examples/*
+      - /tests/gems/*
+      - /tests/bundle/*
+      - /tests/test_cmd/*
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      gem-security:
+        applies-to: security-updates
         patterns: ["*"]
