@@ -511,9 +511,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-object"
-version = "0.139.0"
+version = "0.139.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2c0cbf86b524e4f044de92a53ab6d4e0a1b1878b36f5d9aba5d2cfb9adf588e"
+checksum = "dd9c04090b59d08b3abbac8f29f1e6fb0942bed6c3cb8c348ee58dc512d8726f"
 dependencies = [
  "anyhow",
  "cranelift-codegen 0.139.1",
@@ -993,9 +993,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libloading"
