@@ -453,15 +453,15 @@ checksum = "ae7bd267b544e4b67c5450edf6d1b9546e5344b3c6bdad7aedab4195a7d54f5d"
 
 [[package]]
 name = "cranelift-jit"
-version = "0.138.1"
+version = "0.139.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "275fd728e7e51ec6ff976edc87089c6a1e17ccf2504d634a72a873fcbf40aab5"
+checksum = "c83a8aa88e5a7a455b03b1c4629475e5ba9a647df2b25876c75cedf8fd5194c8"
 dependencies = [
  "anyhow",
- "cranelift-codegen 0.138.1",
- "cranelift-control 0.138.1",
- "cranelift-entity 0.138.1",
- "cranelift-module 0.138.1",
+ "cranelift-codegen 0.139.1",
+ "cranelift-control 0.139.1",
+ "cranelift-entity 0.139.1",
+ "cranelift-module 0.139.1",
  "cranelift-native",
  "libc",
  "log",
@@ -498,11 +498,11 @@ dependencies = [
 
 [[package]]
 name = "cranelift-native"
-version = "0.138.1"
+version = "0.139.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f141d6357c868a4baa8764a7965a614f044818d6a36d5aeea2b9df572bce4d9"
+checksum = "baad8a2ab6033ff0f92f5bbbb1f6de8654f9608864c9a5c848b4d7dfb5b0e409"
 dependencies = [
- "cranelift-codegen 0.138.1",
+ "cranelift-codegen 0.139.1",
  "libc",
  "mach2 0.6.0",
  "target-lexicon",
@@ -2026,12 +2026,12 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-jit-icache-coherence"
-version = "51.0.1"
+version = "52.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25b5537454e038b22b38404f9efacb376fa65957064e5b39dff6b044ed46e007"
+checksum = "8a2a3699600ee45b1dc4dc65d8424dd5f1e4ff9fce848b7eab385d27b4ba50dd"
 dependencies = [
  "libc",
- "wasmtime-internal-core 51.0.1",
+ "wasmtime-internal-core 52.0.1",
  "windows-sys 0.61.2",
 ]
 
