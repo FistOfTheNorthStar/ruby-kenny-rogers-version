@@ -314,7 +314,7 @@ dependencies = [
  "cranelift-control 0.138.1",
  "cranelift-entity 0.138.1",
  "cranelift-isle 0.138.1",
- "gimli",
+ "gimli 0.33.0",
  "hashbrown 0.17.1",
  "libm",
  "log",
@@ -341,7 +341,7 @@ dependencies = [
  "cranelift-control 0.139.1",
  "cranelift-entity 0.139.1",
  "cranelift-isle 0.139.1",
- "gimli",
+ "gimli 0.33.0",
  "hashbrown 0.17.1",
  "libm",
  "log",
@@ -518,7 +518,7 @@ dependencies = [
  "cranelift-codegen 0.139.1",
  "cranelift-control 0.139.1",
  "cranelift-module 0.139.1",
- "gimli",
+ "gimli 0.33.0",
  "log",
  "object",
  "target-lexicon",
@@ -752,6 +752,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "gimli"
+version = "0.34.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -942,7 +948,7 @@ dependencies = [
  "ecdsa",
  "elliptic-curve",
  "flate2",
- "gimli",
+ "gimli 0.34.1",
  "grass_compiler",
  "html5ever",
  "httparse",
