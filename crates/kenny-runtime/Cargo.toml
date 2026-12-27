@@ -45,7 +45,7 @@ elliptic-curve = { version = "0.14.3", default-features = false, features = ["st
 # the unwind tables' rows, for the collector's stack walk in a runtime built without frame
 # pointers (src/unwind.rs)
 [target.'cfg(target_os = "linux")'.dependencies]
-gimli = { version = "0.33.0", default-features = false, features = ["read"] }
+gimli = { version = "0.34.1", default-features = false, features = ["read"] }
 
 [lib]
 crate-type = ["staticlib", "rlib"]
